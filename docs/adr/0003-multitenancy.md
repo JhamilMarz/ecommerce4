@@ -1,0 +1,20 @@
+# 0003 — Shared metadata + schema per tenant for business data
+
+**Status:** Accepted (2026-12-14)
+
+## Context
+SaaS, ~1000 tenants expected, a user belongs to one tenant. Owner prefers schema-per-tenant isolation for business data. Superadmin needs cross-tenant views of platform metadata.
+
+## Decision
+- **Platform metadata** (tenants, roles, menus, exchange rates, platform audit): `platform` DB, one schema per module, `tenant_id` column.
+- **Product business data**: product DB, **one schema per tenant** named `t_<tenant_key>` (immutable key, `[a-z0-9_]{3,30}`).
+- One EF Core model per DbContext with unqualified tables; a `DbConnectionInterceptor` runs `SET search_path TO t_<key>` on connection open. Npgsql resets session state on return to the pool.
+- **Never** use per-tenant connection strings (would create ~1000 pools) nor per-tenant EF models (memory).
+- Tenant resolved from the `organization` claim; tenant→schema mapping cached in memory.
+- Provisioning: lazy on first request of a tenant + background runner that migrates every tenant schema, tracking versions in `public.tenant_schema_versions`. Migrations idempotent, resumable, expand/contract.
+
+## Consequences
+- + Strong isolation, easy per-tenant backup/restore/delete.
+- + Single pool and single model keep memory flat.
+- − Deploy migrations run ~1000 times; must be backward compatible while rolling.
+- − ~1000 × tables per product: acceptable for Postgres, slower `pg_dump`.

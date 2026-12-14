@@ -1,0 +1,65 @@
+# Errors and support
+
+Decision: [ADR-0006](adr/0006-error-handling.md).
+
+## Response format (RFC 9457 Problem Details)
+`Content-Type: application/problem+json`
+```json
+{
+  "type": "https://errors.platform.local/tenant/not-found",
+  "title": "Tenant not found",
+  "status": 404,
+  "detail": "Tenant 'acme' does not exist.",
+  "instance": "/api/tenants/acme",
+  "code": "TENANT.NOT_FOUND",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "errors": { "name": ["VALIDATION.REQUIRED"] }
+}
+```
+- `code`: stable identifier, contract with clients. The SPA uses it as translation key.
+- `traceId`: W3C trace id, always present. Shown to the user as **support code**.
+- `errors`: only for validation (field → list of codes).
+- `detail` is for developers; never contains stack traces, SQL, or personal data.
+
+## Error types → HTTP status
+| `ErrorType` | Status |
+|---|---|
+| Validation | 400 |
+| Unauthorized | 401 |
+| Forbidden | 403 |
+| NotFound | 404 |
+| Conflict | 409 |
+| BusinessRule | 422 |
+| Unexpected (exception) | 500 |
+
+## Code naming
+`<MODULE>.<ERROR>` upper snake case, defined once in `Domain/<Module>Errors.cs`:
+```csharp
+internal static class TenantsErrors
+{
+    public static readonly Error NotFound = Error.NotFound("TENANT.NOT_FOUND", "Tenant not found");
+}
+```
+Codes are never renamed or reused once released.
+
+## Generic codes (SharedKernel)
+| Code | Meaning |
+|---|---|
+| `GENERAL.VALIDATION` | Request failed validation; see `errors`. |
+| `GENERAL.UNAUTHORIZED` | Missing or invalid token. |
+| `GENERAL.FORBIDDEN` | Missing permission. |
+| `GENERAL.NOT_FOUND` | Route or resource not found. |
+| `GENERAL.CONFLICT` | Concurrency or uniqueness conflict. |
+| `GENERAL.RATE_LIMITED` | Too many requests (429). |
+| `GENERAL.UNEXPECTED` | Unhandled error; use `traceId` for support. |
+| `VALIDATION.REQUIRED`, `VALIDATION.MAX_LENGTH`, `VALIDATION.INVALID_FORMAT`, … | Field-level validation codes. |
+
+Module codes are listed in each module `CLAUDE.md`; a generated catalog will replace manual lists (backlog task).
+
+## Error log (support)
+- Only **unexpected** errors (5xx, background job failures) are stored; 4xx are expected and not stored.
+- Table `ops.diagnostics.error_log`: `id, occurred_at, service, trace_id, tenant_id, user_id, code, method, path, exception_type, message, stack_trace`.
+- Written asynchronously in batches through a bounded channel; if the channel is full, entries are dropped and a warning is logged to stdout (requests never wait for the log).
+- Retention: **30 days**, purged daily by the Diagnostics module.
+- Query: superadmin `GET /api/diagnostics/errors?traceId=…`; tenant admin sees own tenant entries without stack trace.
+- Support flow: user reports support code → support searches by `traceId` → finds the error and correlated stdout logs.

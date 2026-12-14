@@ -1,0 +1,35 @@
+# Roadmap
+
+## Current state
+- **Phase:** 0 (discovery) done → next: Phase 1 (decomposition into backlog).
+- **Repository stage:** **A** — monorepo with ProjectReference (ADR-0009).
+
+## Milestones (draft epics, refined in Phase 1)
+| Epic | Content |
+|---|---|
+| E01 Skeleton & tooling | `Platform.slnx`, build props, analyzers, CI (GitHub Actions), docker compose dev, gate script, architecture tests, orchestrator v1 |
+| E02 Web foundation | SharedKernel (Result, Error, Money, TimeProvider), Problem Details, error_log writer, logging, health |
+| E03 Auth & multi-tenancy | JWT validation, current user/tenant, RequirePermission, permission cache, search_path interceptor, tenant migration runner, fake JWT for tests |
+| E04 Tenants | lifecycle, settings, Keycloak organization provisioning — **golden slice: CreateTenant** |
+| E05 Identity | users via Keycloak Admin API |
+| E06 Access | manifests, catalog, roles, assignments sync, menus, `/me/menu`, internal permission map |
+| E07 Currencies | ISO 4217 catalog, daily exchange rates per tenant |
+| E08 Outbox & audit | outbox dispatcher, audit interceptor (old/new values) |
+| E09 Sample Products | separate host, schema per tenant, audited `Product`, uses rates and permissions |
+| E10 Diagnostics & Audit queries | error_log query + 30-day purge, audit query |
+| E11 VPS deployment | Caddy, production compose, memory limits, Postgres backups |
+| **Platform v1.0** | tag `v1.0.0` |
+
+## Deferred decisions and their triggers
+A decision moves forward only when its trigger is met; then update the ADR status and this table.
+
+| Decision | Trigger | Action | ADR |
+|---|---|---|---|
+| **Stage B: repo per product + packages** | Platform v1.0 tagged **and** first real product (not sample) starts | `dotnet pack` building blocks → **GitHub Packages (private)**; local folder feed with `-dev` versions for simultaneous work; `dotnet new` product template with `PLATFORM.md` | 0009 |
+| Redis as HybridCache L2 | > 1 instance of a service and cache misses produce measurable load | add L2, no code change in modules | 0002 |
+| Message broker | cross-service events needed beyond lazy provisioning / feed polling, or fan-out volume | RabbitMQ transport behind `IEventBus` | 0005 |
+| Observability stack | production go-live done (Phase 2) | OpenTelemetry exporter + collector + dashboards | 0007 |
+| Extract a module to its own service | one module dominates CPU/memory of its host consistently | move module to own host; it already talks through contracts/events | 0001 |
+| Automatic exchange rates | tenants request it | background job per provider | 0008 |
+| Parallel agents | serial execution is the bottleneck | git worktrees, one agent per independent task | 0012 |
+| Frontend repo | backend v1.0 API stable | Angular + PrimeNG + Tailwind repo, client generated from OpenAPI | 0012 |
