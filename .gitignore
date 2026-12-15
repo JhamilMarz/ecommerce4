@@ -1,0 +1,22 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# IDE files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+# Test results
+TestResults/
+
+# Python
+__pycache__/
+
+# Environment files (templates stay tracked)
+.env
+.env.*
+!*.env.example

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/Platform.SharedKernel/Platform.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/src/Host/">
+    <Project Path="src/Host/Platform.Host/Platform.Host.csproj" />
+  </Folder>
+</Solution>

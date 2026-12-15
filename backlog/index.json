@@ -1,6 +1,6 @@
 {
   "tasks": [
-    {"id": "E01-T001", "file": "E01-T001-solution-skeleton.md", "status": "todo", "depends_on": []},
+    {"id": "E01-T001", "file": "E01-T001-solution-skeleton.md", "status": "done", "depends_on": []},
     {"id": "E01-T002", "file": "E01-T002-analyzers-code-style.md", "status": "todo", "depends_on": ["E01-T001"]},
     {"id": "E01-T003", "file": "E01-T003-test-baseline.md", "status": "todo", "depends_on": ["E01-T002"]},
     {"id": "E01-T004", "file": "E01-T004-architecture-tests.md", "status": "todo", "depends_on": ["E01-T003"]},
