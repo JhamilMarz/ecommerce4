@@ -6,6 +6,7 @@
     <Project Path="src/Host/Platform.Host/Platform.Host.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Platform.Architecture.Tests/Platform.Architecture.Tests.csproj" />
     <Project Path="tests/Platform.Host.Tests/Platform.Host.Tests.csproj" />
   </Folder>
 </Solution>

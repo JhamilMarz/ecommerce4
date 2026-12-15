@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- Only for the migration fixture: the exemption must be proven against the real EF Core base class. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="TngTech.ArchUnitNET.xUnitV3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Glob: new modules and building blocks are covered without registering them here. -->
+    <ProjectReference Include="../../src/**/*.csproj" />
+  </ItemGroup>
+</Project>
