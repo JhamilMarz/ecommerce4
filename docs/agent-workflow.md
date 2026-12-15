@@ -33,6 +33,7 @@ id: E04-T002
 title: Create tenant
 epic: E04
 model: sonnet            # opus = decomposition/hard design, sonnet = default, haiku = mechanical
+commit: feat(tenants)    # type(scope) used by the orchestrator for the commit message
 depends_on: [E03-T005]
 ---
 ## Goal
