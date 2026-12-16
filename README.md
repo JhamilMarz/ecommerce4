@@ -18,7 +18,7 @@ Recomiendo descomponer épica por épica y no todas de golpe, para mantener el c
 Paso 2
 /clear
 
-❯ Ejecuta backlog/E01-T001-solution-skeleton.md
+❯ Ejecuta @backlog/E01-T001-solution-skeleton.md
 
 Pendiente: no hice commit. backlog/index.json sigue en todo, porque está fuera de Allowed paths y el orquestador aún no existe.
 
