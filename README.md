@@ -8,6 +8,22 @@ Multi-tenant SaaS base platform (.NET 10, PostgreSQL, Keycloak, Docker) on which
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - How it is built (agents): [docs/agent-workflow.md](docs/agent-workflow.md)
 
+## Getting started
+Prerequisites: .NET SDK 10 (see `global.json`), Docker with Compose, Python 3.12+. The orchestrator also needs the `claude` CLI.
+
+1. Create the local settings, then replace every value in `deploy/.env`:
+   ```bash
+   cp deploy/.env.example deploy/.env
+   ```
+2. Start PostgreSQL (`localhost:5432`) and Keycloak (<http://localhost:8080>):
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d
+   ```
+3. Run the gate (build, format, tests, coverage):
+   ```bash
+   python3 orchestrator/gate.py
+   ```
+
 # Para la próxima sesión, después de limpiar:
 
 Paso 1

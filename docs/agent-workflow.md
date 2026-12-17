@@ -66,7 +66,7 @@ loop: pick first `todo` task whose depends_on are all `done`
   status = doing
   implementer: new `claude -p` process (fresh context), model from task,
                prompt = task file + agent rules, limited --allowedTools
-  gate: build (no warnings) → format check → tests → architecture tests → coverage
+  gate: build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
      fail → feed back only the relevant error lines (trimmed), retry ≤ 2
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
   reviewer: new process, diff vs acceptance criteria + allowed paths + ADRs → approve / reject with reasons (counts as a retry)

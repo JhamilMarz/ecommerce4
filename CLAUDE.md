@@ -6,9 +6,8 @@ Guidance for Claude Code in this repo. Always start with /caveman full.
 SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors, i18n, currency) in .NET 10 + PostgreSQL + Keycloak + Docker. Business products (clinic, inventory, …) reuse it. Details: `docs/vision.md`.
 
 ## Current state
-- Phase 0 (discovery) **done** → next: Phase 1, build `backlog/` from `docs/roadmap.md` epics.
+- Phase 0 (discovery) **done**. Phases 1 (decomposition) and 2 (execution) run epic by epic, see `docs/roadmap.md`; task status: `backlog/index.json`.
 - Repository stage **A** (monorepo, ProjectReference). Stage B trigger: ADR-0009 / `docs/roadmap.md`.
-- No code yet: commands below are planned, created by epic E01.
 
 ## Map
 | Path | Content |
@@ -23,13 +22,14 @@ SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors
 | `src/BuildingBlocks/` · `src/Modules/<M>/` · `src/Host/` | platform code (each module has its own `CLAUDE.md`) |
 | `samples/Products/` | sample product service |
 
-## Commands (planned, E01)
+## Commands
+- Gate (all checks a commit must pass): `python3 orchestrator/gate.py`
 - Build: `dotnet build Platform.slnx`
 - Test all: `dotnet test Platform.slnx`
 - Single test: `dotnet test tests/<Project> --filter "FullyQualifiedName~<Name>"`
 - Format check: `dotnet format Platform.slnx --verify-no-changes`
-- Dev stack: `docker compose -f deploy/docker-compose.yml up -d`
-- Orchestrator: `python orchestrator/run.py`
+- Dev stack (needs `deploy/.env`, see `README.md`): `docker compose -f deploy/docker-compose.yml up -d`
+- Orchestrator: `python3 orchestrator/run.py` (`--dry-run` prints the next task, `--once` runs one task)
 
 ## Golden rules
 1. Read only what your task lists in `Context`; touch only `Allowed paths`.
