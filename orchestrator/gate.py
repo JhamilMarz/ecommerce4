@@ -1,0 +1,189 @@
+"""Run every check a commit must pass, stopping at the first failure.
+
+Usage: python3 orchestrator/gate.py
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import NamedTuple
+
+import coverage_check
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+SOLUTION = "Platform.slnx"
+RESULTS_DIRECTORY = "TestResults"
+
+MAX_LINES = 60
+MAX_LINES_PER_TEST = 15
+FALLBACK_LINES = 20
+
+# Receives a command and its working directory; returns the exit code and the combined output.
+Runner = Callable[[list[str], Path], tuple[int, str]]
+
+
+class GateResult(NamedTuple):
+    passed: bool
+    step: str | None  # The failed step; None when every step passed.
+    output: str
+
+
+def run_command(command: list[str], directory: Path) -> tuple[int, str]:
+    # The trimming below depends on English output.
+    environment = os.environ | {"DOTNET_CLI_UI_LANGUAGE": "en"}
+    try:
+        process = subprocess.run(
+            command,
+            cwd=directory,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as error:
+        return 127, f"Cannot run {command[0]}: {error}"
+    return process.returncode, process.stdout
+
+
+DIAGNOSTIC = re.compile(r"(^|: )(error|warning)\b", re.IGNORECASE)
+PROJECT_SUFFIX = re.compile(r"\s+\[[^\[\]]+\.(?:\w*proj|slnx?)\]$")
+FAILED_TEST = re.compile(r"^\s+Failed \S.* \[[^\]]+\]$")
+TEST_SECTION_END = re.compile(r"^(\s+Standard (Output|Error) Messages:|(Failed|Passed|Skipped)!\s+-|\[xUnit\.net )")
+SOURCE_FRAME = re.compile(r"^\s*at .+ in .+:line \d+$")
+TEST_RUN_ERROR = re.compile(r"\[FATAL ERROR\]|^No test is available in|test run was aborted|Test host process crashed")
+
+
+def _unique(lines: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(lines))
+
+
+def _last_lines(output: str) -> list[str]:
+    """Used when nothing is recognized, so that a failure is never silent."""
+    return _unique(line.rstrip() for line in output.splitlines() if line.strip())[-FALLBACK_LINES:]
+
+
+def trim_diagnostics(output: str) -> list[str]:
+    """Keep compiler, NuGet and formatter diagnostics; MSBuild prints each one twice."""
+    diagnostics = (
+        PROJECT_SUFFIX.sub("", line.strip()) for line in output.splitlines() if DIAGNOSTIC.search(line)
+    )
+    return _unique(diagnostics) or _last_lines(output)
+
+
+def trim_tests(output: str) -> list[str]:
+    """Keep the name, message and first source location of each failed test."""
+    tests: list[list[str]] = []
+    run_errors: list[str] = []
+    section = None
+    for line in output.splitlines():
+        if FAILED_TEST.match(line):
+            tests.append([line.strip()])
+            section = "header"
+        elif TEST_RUN_ERROR.search(line) and section != "message":
+            run_errors.append(line.strip())
+        elif TEST_SECTION_END.match(line):
+            section = None
+        elif section and line.strip() == "Error Message:":
+            section = "message"
+        elif section and line.strip() == "Stack Trace:":
+            section = "stack"
+        elif section == "message" and line.strip():
+            if len(tests[-1]) < MAX_LINES_PER_TEST:
+                tests[-1].append(f"  {line.rstrip()}")
+        elif section == "stack" and SOURCE_FRAME.match(line):
+            tests[-1].append(f"    {line.strip()}")
+            section = None
+    lines = _unique(run_errors) + [line for test in tests for line in test]
+    return lines or trim_diagnostics(output)
+
+
+def trim_unittest(output: str) -> list[str]:
+    """Drop the progress dots, separators and blank lines of a unittest run."""
+    _, separator, failures = output.partition("\n" + "=" * 70 + "\n")
+    if not separator:
+        return _last_lines(output)
+    return [line.rstrip() for line in failures.splitlines() if line.strip() and not re.fullmatch(r"[=-]{70}", line)]
+
+
+def _limit(lines: list[str], maximum: int) -> list[str]:
+    if len(lines) <= maximum:
+        return lines
+    kept = lines[: maximum - 1]
+    return [*kept, f"... {len(lines) - len(kept)} more lines"]
+
+
+def _command_step(command: list[str], trim: Callable[[str], list[str]]):
+    def run(runner: Runner, root: Path) -> tuple[bool, list[str]]:
+        code, output = runner(command, root)
+        return code == 0, [] if code == 0 else trim(output)
+
+    return run
+
+
+def _run_tests(runner: Runner, root: Path) -> tuple[bool, list[str]]:
+    results = root / RESULTS_DIRECTORY
+    # Each run writes to a new subfolder, so old reports would be merged with the new ones.
+    if results.exists():
+        shutil.rmtree(results)
+    command = [
+        "dotnet", "test", SOLUTION, "--no-build", "--nologo",
+        "--filter", "Category!=E2E",
+        "--collect", "XPlat Code Coverage",
+        "--results-directory", str(results),
+    ]  # fmt: skip
+    return _command_step(command, trim_tests)(runner, root)
+
+
+def _check_coverage(_: Runner, root: Path) -> tuple[bool, list[str]]:
+    passed, report = coverage_check.check(root / RESULTS_DIRECTORY, root)
+    return passed, report.splitlines()
+
+
+STEPS = (
+    ("build", _command_step(["dotnet", "build", SOLUTION, "--nologo", "-warnaserror"], trim_diagnostics)),
+    ("format", _command_step(["dotnet", "format", SOLUTION, "--verify-no-changes", "--no-restore"], trim_diagnostics)),
+    # The solution includes the architecture tests, so they have no step of their own.
+    ("tests", _run_tests),
+    ("coverage", _check_coverage),
+    (
+        "orchestrator tests",
+        _command_step([sys.executable, "-m", "unittest", "discover", "-s", "orchestrator/tests"], trim_unittest),
+    ),
+)
+
+# Leaves room for the step lines, so that everything printed fits in MAX_LINES.
+MAX_OUTPUT_LINES = MAX_LINES - len(STEPS)
+
+
+def run_gate(
+    runner: Runner = run_command,
+    root: Path = REPOSITORY_ROOT,
+    on_passed: Callable[[str], None] = lambda step: None,
+) -> GateResult:
+    """Run the steps in order; return the first failed one with its trimmed output."""
+    for step, run in STEPS:
+        passed, lines = run(runner, root)
+        if not passed:
+            # Repository-relative paths are shorter and match the paths used in tasks.
+            relative = [line.replace(f"{root}{os.sep}", "") for line in lines]
+            return GateResult(False, step, "\n".join(_limit(relative, MAX_OUTPUT_LINES)))
+        on_passed(step)
+    return GateResult(True, None, "")
+
+
+def main() -> int:
+    result = run_gate(on_passed=lambda step: print(f"{step}: ok", flush=True))
+    if not result.passed:
+        print(f"{result.step}: FAILED")
+        print(result.output)
+    return 0 if result.passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
