@@ -1,0 +1,28 @@
+---
+name: new-task
+description: Write a backlog task file and register it in backlog/index.json. Use when asked to add, split or plan a task, or to record a bug or small improvement as a change task.
+---
+# New task
+
+Format, field meanings and task size: [agent-workflow.md](../../../docs/agent-workflow.md) ("Task file"). `orchestrator/backlog.py` is the parser.
+
+If you are implementing a backlog task, do not use this skill: the implementer never changes the index. Propose the new task in your result instead.
+
+1. Read the epic in [roadmap.md](../../../docs/roadmap.md) and its entries in `backlog/index.json`. If the task changes an architecture decision, write or update the ADR first.
+2. Choose the id and file:
+   - Epic task: next free `E<nn>-T<nnn>`, in `backlog/<id>-<kebab-title>.md`.
+   - Change: next free `C-<nnn>`, in `backlog/changes/<id>-<kebab-title>.md`.
+3. Check the size limit in the doc. If the work is larger, split it into vertical slices and repeat these steps for each one.
+4. Write the front matter with every field of the format. `depends_on` is always a list on one line; use `[]` when empty.
+5. Write all six sections; the validator rejects a missing or empty one.
+   - **Goal**: one paragraph, what and why.
+   - **Context**: the minimum files to read, with the relevant headings in parentheses. If the task follows a skill, name the skill in the Goal instead of explaining its steps.
+   - **Allowed paths**: one `- <path>` per line. Only exact paths and `**` work; a single `*` is not a wildcard. Include every file the work must touch, also shared ones such as `Platform.slnx`.
+   - **Acceptance criteria**: `- [ ]` items that a reviewer can check from the diff or a test, with exact status and error codes.
+   - **Verification**: a command that runs from the repository root.
+   - **Out of scope**: what a reader could expect here, with the id of the task that does it.
+6. Add one line to `backlog/index.json`: `id`, `file` (relative to `backlog/`), `"status": "todo"` and the same `depends_on` as the file. Place it after its dependencies: the orchestrator takes the first task that is ready.
+7. Run the validator and fix every problem it reports:
+   ```
+   python3 orchestrator/backlog.py validate
+   ```

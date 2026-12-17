@@ -11,7 +11,7 @@
     {"id": "E01-T009", "file": "E01-T009-backlog-library.md", "status": "done", "depends_on": ["E01-T001"]},
     {"id": "E01-T010", "file": "E01-T010-orchestrator-implementer.md", "status": "done", "depends_on": ["E01-T007", "E01-T009"]},
     {"id": "E01-T011", "file": "E01-T011-orchestrator-reviewer.md", "status": "done", "depends_on": ["E01-T010"]},
-    {"id": "E01-T012", "file": "E01-T012-project-skills.md", "status": "todo", "depends_on": ["E01-T004", "E01-T009"]},
+    {"id": "E01-T012", "file": "E01-T012-project-skills.md", "status": "done", "depends_on": ["E01-T004", "E01-T009"]},
     {"id": "E01-T013", "file": "E01-T013-epic-closure.md", "status": "todo", "depends_on": ["E01-T005", "E01-T008", "E01-T011", "E01-T012"]}
   ]
 }
