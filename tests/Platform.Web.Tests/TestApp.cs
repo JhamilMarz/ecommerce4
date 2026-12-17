@@ -14,7 +14,8 @@ internal static class TestApp
         bool usePlatformWeb = true,
         string environment = "Production",
         ILoggerProvider? logs = null,
-        Func<HttpContext, RequestDelegate, Task>? outer = null)
+        Func<HttpContext, RequestDelegate, Task>? outer = null,
+        Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
@@ -25,6 +26,7 @@ internal static class TestApp
         }
 
         builder.Services.AddPlatformWeb();
+        configure?.Invoke(builder);
 
         var app = builder.Build();
         if (outer is not null)
