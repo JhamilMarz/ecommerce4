@@ -1,0 +1,50 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Platform.Web.Problems;
+
+namespace Platform.Web;
+
+/// <summary>
+/// Entry points every host calls once: <see cref="AddPlatformWeb"/> for services and
+/// <see cref="UsePlatformWeb"/> for the request pipeline. New cross-cutting features plug in here.
+/// </summary>
+public static class PlatformWebExtensions
+{
+    private const string RequestActivityName = "Platform.Web.Request";
+
+    /// <summary>Registers the platform web services (Problem Details, <see cref="TimeProvider"/>).</summary>
+    public static IServiceCollection AddPlatformWeb(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddProblemDetails(options => options.CustomizeProblemDetails = ProblemDetailsEnricher.Enrich);
+
+        return services;
+    }
+
+    /// <summary>Adds the platform middleware to the request pipeline.</summary>
+    public static IApplicationBuilder UsePlatformWeb(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        // Guarantees a W3C activity per request, so every response can carry a traceId.
+        app.Use(static async (context, next) =>
+        {
+            if (Activity.Current is not null)
+            {
+                await next(context).ConfigureAwait(false);
+                return;
+            }
+
+            using var activity = new Activity(RequestActivityName);
+            activity.SetIdFormat(ActivityIdFormat.W3C);
+            activity.Start();
+            await next(context).ConfigureAwait(false);
+        });
+
+        return app;
+    }
+}

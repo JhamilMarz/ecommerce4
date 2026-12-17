@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <ProjectReference Include="../../BuildingBlocks/Platform.SharedKernel/Platform.SharedKernel.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/Platform.Web/Platform.Web.csproj" />
   </ItemGroup>
 </Project>
