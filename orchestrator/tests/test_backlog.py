@@ -1,0 +1,239 @@
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import backlog
+
+TASK = """---
+id: {id}
+title: Task: {id}
+epic: E01
+model: {model}   # a comment
+commit: feat(x)
+depends_on: [{depends_on}]
+---
+## Goal
+Goal.
+## Context (read only these)
+- docs/a.md
+## Allowed paths
+- a.txt, b.txt (note, with comma)
+- src/**
+## Acceptance criteria
+- [ ] Works
+## Verification
+run one && run two
+## Out of scope
+- Nothing
+"""
+
+
+class BacklogTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.entries = []
+
+    def add(self, task_id, status="todo", depends_on=(), model="sonnet"):
+        """Add a valid task to the index and write its file."""
+        file = f"{task_id}.md"
+        text = TASK.format(id=task_id, model=model, depends_on=", ".join(depends_on))
+        (self.root / file).write_text(text, encoding="utf-8")
+        self.entries.append({"id": task_id, "file": file, "status": status, "depends_on": list(depends_on)})
+        self.write_index()
+
+    def write_index(self):
+        (self.root / "index.json").write_text(json.dumps({"tasks": self.entries}), encoding="utf-8")
+
+    def replace_in_file(self, task_id, old, new):
+        path = self.root / f"{task_id}.md"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def assert_problems(self, *expected):
+        self.assertEqual(backlog.validate(self.root), list(expected))
+
+
+class LoadTests(BacklogTests):
+    def test_loads_index_and_task(self):
+        self.add("T1", depends_on=["T0", "T2"])
+        self.assertEqual(backlog.load_index(self.root), self.entries)
+        task = backlog.load_task(self.root / "T1.md")
+        self.assertEqual((task.id, task.title, task.model, task.commit), ("T1", "Task: T1", "sonnet", "feat(x)"))
+        self.assertEqual(task.depends_on, ["T0", "T2"])
+        self.assertEqual(task.allowed_paths, ["a.txt", "b.txt", "src/**"])
+        self.assertEqual(task.verification, "run one && run two")
+
+    def test_invalid_task_raises(self):
+        self.add("T1", model="gpt")
+        with self.assertRaisesRegex(backlog.BacklogError, "unknown model 'gpt'"):
+            backlog.load_task(self.root / "T1.md")
+
+    def test_malformed_index_raises(self):
+        for text in ("{", "[]", '{"tasks": {}}', '{"tasks": [{"id": "T1"}]}'):
+            with self.subTest(text=text):
+                (self.root / "index.json").write_text(text, encoding="utf-8")
+                with self.assertRaises(backlog.BacklogError):
+                    backlog.load_index(self.root)
+
+
+class NextTaskTests(BacklogTests):
+    def test_first_todo_with_done_dependencies_in_index_order(self):
+        self.add("T1", "done")
+        self.add("T2", "doing")
+        self.add("T3", depends_on=["T1", "T2"])
+        self.add("T5", depends_on=["T1"])
+        self.add("T4")
+        self.assertEqual(backlog.next_task(self.root).id, "T5")
+
+    def test_none_when_nothing_is_ready(self):
+        self.add("T1", "blocked")
+        self.add("T2", depends_on=["T1"])
+        self.assertIsNone(backlog.next_task(self.root))
+
+
+class SetStatusTests(BacklogTests):
+    def test_accepts_each_status_and_keeps_one_task_per_line(self):
+        self.add("T1")
+        self.add("T2", depends_on=["T1"])
+        for status in ("doing", "done", "blocked", "todo"):
+            with self.subTest(status=status):
+                backlog.set_status("T1", status, self.root)
+                self.assertEqual(
+                    (self.root / "index.json").read_text(encoding="utf-8"),
+                    '{\n  "tasks": [\n'
+                    f'    {{"id": "T1", "file": "T1.md", "status": "{status}", "depends_on": []}},\n'
+                    '    {"id": "T2", "file": "T2.md", "status": "todo", "depends_on": ["T1"]}\n'
+                    "  ]\n}\n",
+                )
+
+    def test_rejects_unknown_status_and_task(self):
+        self.add("T1")
+        before = (self.root / "index.json").read_bytes()
+        for task_id, status in (("T1", "started"), ("T9", "done")):
+            with self.subTest(task_id=task_id), self.assertRaises(backlog.BacklogError):
+                backlog.set_status(task_id, status, self.root)
+        self.assertEqual((self.root / "index.json").read_bytes(), before)
+
+    def test_interrupted_write_keeps_the_old_index(self):
+        self.add("T1")
+        before = (self.root / "index.json").read_bytes()
+        with mock.patch("backlog.os.replace", side_effect=OSError), self.assertRaises(OSError):
+            backlog.set_status("T1", "done", self.root)
+        self.assertEqual((self.root / "index.json").read_bytes(), before)
+
+
+class ValidateTests(BacklogTests):
+    def test_valid(self):
+        self.add("T1")
+        self.add("T2", depends_on=["T1"])
+        self.assert_problems()
+
+    def test_missing_file(self):
+        self.add("T1")
+        (self.root / "T1.md").unlink()
+        self.assert_problems("T1: missing file T1.md")
+
+    def test_duplicate_id(self):
+        self.add("T1")
+        self.add("T1")
+        self.assert_problems("T1: duplicate id")
+
+    def test_unknown_dependency(self):
+        self.add("T1", depends_on=["T9"])
+        self.assert_problems("T1: unknown dependency 'T9'")
+
+    def test_cycle(self):
+        self.add("T1", depends_on=["T2"])
+        self.add("T2", depends_on=["T1"])
+        problems = backlog.validate(self.root)
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], r"^dependency cycle: (T1 -> T2 -> T1|T2 -> T1 -> T2)$")
+
+    def test_self_dependency(self):
+        self.add("T1", depends_on=["T1"])
+        self.assert_problems("dependency cycle: T1 -> T1")
+
+    def test_unknown_model(self):
+        self.add("T1", model="gpt")
+        self.assert_problems("T1: unknown model 'gpt'")
+
+    def test_unknown_status(self):
+        self.add("T1", "started")
+        self.assert_problems("T1: unknown status 'started'")
+
+    def test_missing_or_empty_section(self):
+        self.add("T1")
+        self.replace_in_file("T1", "## Goal\nGoal.\n", "")
+        self.replace_in_file("T1", "run one && run two\n", "")
+        self.assert_problems("T1: missing section 'Goal'", "T1: missing section 'Verification'")
+
+    def test_allowed_paths_without_list(self):
+        self.add("T1")
+        self.replace_in_file("T1", "- a.txt, b.txt (note, with comma)\n- src/**", "anything")
+        self.assert_problems("T1: section 'Allowed paths' has no '- <path>' lines")
+
+    def test_missing_or_malformed_field(self):
+        self.add("T1")
+        self.replace_in_file("T1", "commit: feat(x)\n", "")
+        self.replace_in_file("T1", "title: Task: T1", "title: [a, b]")
+        self.assert_problems("T1: missing field 'commit'", "T1: field 'title' must be a scalar")
+
+    def test_index_and_file_differ(self):
+        self.add("T0")
+        self.add("T1", depends_on=["T0"])
+        self.replace_in_file("T1", "id: T1", "id: T2")
+        self.replace_in_file("T1", "depends_on: [T0]", "depends_on: []")
+        self.assert_problems(
+            "T1: id differs: index 'T1', file 'T2'",
+            "T1: depends_on differs: index ['T0'], file []",
+        )
+
+    def test_command_exit_code(self):
+        self.add("T1")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(backlog.main(["validate", "--backlog", str(self.root)]), 0)
+            (self.root / "T1.md").unlink()
+            self.assertEqual(backlog.main(["validate", "--backlog", str(self.root)]), 1)
+        self.assertEqual(output.getvalue(), "Backlog is valid\nT1: missing file T1.md\n")
+
+    def test_real_backlog(self):
+        self.assertEqual(backlog.validate(), [])
+
+
+class IsAllowedTests(unittest.TestCase):
+    def check(self, pattern, allowed, denied):
+        for path in allowed + denied:
+            with self.subTest(pattern=pattern, path=path):
+                self.assertEqual(backlog.is_allowed(path, [pattern]), path in allowed)
+
+    def test_exact_path(self):
+        self.check("a/b.txt", ["a/b.txt"], ["a/bxtxt", "a/b.txt.bak", "x/a/b.txt", "a"])
+
+    def test_double_star(self):
+        self.check("src/**", ["src/a", "src/a/b.cs"], ["src", "srcs/a", "x/src/a", "src/../secret"])
+        self.check("src/**/C.md", ["src/C.md", "src/a/b/C.md"], ["src/xC.md", "C.md"])
+
+    def test_note_in_parentheses_is_ignored(self):
+        self.check("src/** (only fixes, if required)", ["src/a"], ["if required", "only fixes"])
+
+    def test_several_patterns_on_one_line(self):
+        self.check("a.txt (new), b/**, c.txt (old)", ["a.txt", "b/x", "c.txt"], ["d.txt", "a.txt, b/x"])
+
+    def test_several_lines_and_no_lines(self):
+        self.assertTrue(backlog.is_allowed("b", ["a", "b"]))
+        self.assertFalse(backlog.is_allowed("a", []))
+
+
+if __name__ == "__main__":
+    unittest.main()

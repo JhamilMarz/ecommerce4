@@ -8,7 +8,7 @@
     {"id": "E01-T006", "file": "E01-T006-coverage-check.md", "status": "done", "depends_on": ["E01-T003"]},
     {"id": "E01-T007", "file": "E01-T007-gate-script.md", "status": "done", "depends_on": ["E01-T004", "E01-T006"]},
     {"id": "E01-T008", "file": "E01-T008-ci-workflow.md", "status": "done", "depends_on": ["E01-T007"]},
-    {"id": "E01-T009", "file": "E01-T009-backlog-library.md", "status": "todo", "depends_on": ["E01-T001"]},
+    {"id": "E01-T009", "file": "E01-T009-backlog-library.md", "status": "done", "depends_on": ["E01-T001"]},
     {"id": "E01-T010", "file": "E01-T010-orchestrator-implementer.md", "status": "todo", "depends_on": ["E01-T007", "E01-T009"]},
     {"id": "E01-T011", "file": "E01-T011-orchestrator-reviewer.md", "status": "todo", "depends_on": ["E01-T010"]},
     {"id": "E01-T012", "file": "E01-T012-project-skills.md", "status": "todo", "depends_on": ["E01-T004", "E01-T009"]},

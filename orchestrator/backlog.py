@@ -1,0 +1,252 @@
+"""Read, validate and update the backlog. Format: docs/agent-workflow.md.
+
+Usage: python3 orchestrator/backlog.py validate
+"""
+
+import argparse
+import graphlib
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+BACKLOG = Path(__file__).resolve().parent.parent / "backlog"
+INDEX_NAME = "index.json"
+STATUSES = ("todo", "doing", "done", "blocked")
+MODELS = ("opus", "sonnet", "haiku")
+REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
+REQUIRED_SECTIONS = ("Goal", "Context", "Allowed paths", "Acceptance criteria", "Verification", "Out of scope")
+
+Fields = dict[str, str | list[str]]
+
+
+class BacklogError(Exception):
+    """The backlog cannot be read or updated as requested."""
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    title: str
+    model: str
+    commit: str
+    depends_on: list[str]
+    allowed_paths: list[str]
+    verification: str
+    path: Path
+
+
+def _parse_front_matter(lines: list[str]) -> Fields:
+    """Parse `key: scalar` and `key: [a, b]` lines; ` #` starts a comment."""
+    fields: Fields = {}
+    for line in lines:
+        key, separator, value = line.partition(":")
+        if not separator:
+            continue
+        value = re.split(r"(?:^|\s)#", value, maxsplit=1)[0].strip()
+        if value.startswith("[") and value.endswith("]"):
+            fields[key.strip()] = [item.strip() for item in value[1:-1].split(",") if item.strip()]
+        else:
+            fields[key.strip()] = value
+    return fields
+
+
+def _parse_task(text: str) -> tuple[Fields, dict[str, str]]:
+    """Split a task file into front matter fields and section name -> body."""
+    lines = text.splitlines()
+    fields: Fields = {}
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        end = lines.index("---", 1)
+        fields = _parse_front_matter(lines[1:end])
+        lines = lines[end + 1 :]
+
+    sections: dict[str, list[str]] = {}
+    body: list[str] = []
+    for line in lines:
+        if line.startswith("## "):
+            # "Context (read only these)" is the section "Context".
+            name = re.sub(r"\s+\(.*\)\s*$", "", line[3:]).strip()
+            body = sections.setdefault(name, [])
+        else:
+            body.append(line)
+    return fields, {name: "\n".join(content).strip() for name, content in sections.items()}
+
+
+def _split_patterns(line: str) -> list[str]:
+    """Split a pattern line at commas, without the notes in parentheses."""
+    line = re.sub(r"\s+\([^()]*\)(?=\s*(?:,|$))", "", line)
+    return [pattern.strip() for pattern in line.split(",") if pattern.strip()]
+
+
+def _allowed_patterns(section: str) -> list[str]:
+    items = [line.strip()[2:] for line in section.splitlines() if line.strip().startswith("- ")]
+    return [pattern for item in items for pattern in _split_patterns(item)]
+
+
+def _task_problems(fields: Fields, sections: dict[str, str]) -> list[str]:
+    problems = [f"missing field '{name}'" for name in REQUIRED_FIELDS if name not in fields or fields[name] == ""]
+    for name in REQUIRED_FIELDS:
+        expected = list if name == "depends_on" else str
+        if fields.get(name, "") != "" and not isinstance(fields[name], expected):
+            problems.append(f"field '{name}' must be a {'list' if expected is list else 'scalar'}")
+    if fields.get("model") and fields["model"] not in MODELS:
+        problems.append(f"unknown model '{fields['model']}'")
+    problems += [f"missing section '{name}'" for name in REQUIRED_SECTIONS if not sections.get(name)]
+    if sections.get("Allowed paths") and not _allowed_patterns(sections["Allowed paths"]):
+        problems.append("section 'Allowed paths' has no '- <path>' lines")
+    return problems
+
+
+def _read_task(path: Path) -> tuple[Fields, dict[str, str]]:
+    try:
+        return _parse_task(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise BacklogError(f"missing file {path.name}") from None
+    except (OSError, UnicodeDecodeError) as error:
+        raise BacklogError(f"cannot read {path.name}: {error}") from error
+
+
+def load_task(path: Path) -> Task:
+    """Load one task file; raise BacklogError when it is not valid."""
+    fields, sections = _read_task(path)
+    problems = _task_problems(fields, sections)
+    if problems:
+        raise BacklogError(f"{path.name}: {'; '.join(problems)}")
+    return Task(
+        id=fields["id"],
+        title=fields["title"],
+        model=fields["model"],
+        commit=fields["commit"],
+        depends_on=fields["depends_on"],
+        allowed_paths=_allowed_patterns(sections["Allowed paths"]),
+        verification=sections["Verification"],
+        path=path,
+    )
+
+
+def _is_entry(entry: object) -> bool:
+    return (
+        isinstance(entry, dict)
+        and all(isinstance(entry.get(key), str) for key in ("id", "file", "status"))
+        and isinstance(entry.get("depends_on"), list)
+        and all(isinstance(item, str) for item in entry["depends_on"])
+    )
+
+
+def load_index(backlog: Path = BACKLOG) -> list[dict]:
+    """Load the index entries, in order."""
+    try:
+        index = json.loads((backlog / INDEX_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise BacklogError(f"cannot read {INDEX_NAME}: {error}") from error
+    entries = index.get("tasks") if isinstance(index, dict) else None
+    if not isinstance(entries, list):
+        raise BacklogError(f"{INDEX_NAME}: 'tasks' must be a list")
+    for position, entry in enumerate(entries):
+        if not _is_entry(entry):
+            raise BacklogError(f"{INDEX_NAME}: task {position} needs text id, file, status and a depends_on list")
+    return entries
+
+
+def next_task(backlog: Path = BACKLOG) -> Task | None:
+    """Return the first `todo` task whose dependencies are all `done`."""
+    entries = load_index(backlog)
+    done = {entry["id"] for entry in entries if entry["status"] == "done"}
+    for entry in entries:
+        if entry["status"] == "todo" and done.issuperset(entry["depends_on"]):
+            return load_task(backlog / entry["file"])
+    return None
+
+
+def set_status(task_id: str, status: str, backlog: Path = BACKLOG) -> None:
+    """Change the status of one task and replace the index atomically."""
+    if status not in STATUSES:
+        raise BacklogError(f"unknown status '{status}'")
+    entries = load_index(backlog)
+    entry = next((entry for entry in entries if entry["id"] == task_id), None)
+    if entry is None:
+        raise BacklogError(f"unknown task '{task_id}'")
+    entry["status"] = status
+
+    lines = ",\n".join(f"    {json.dumps(item, ensure_ascii=False)}" for item in entries)
+    # Same directory as the index: os.replace is atomic only within one file system.
+    temporary = backlog / f"{INDEX_NAME}.tmp"
+    with temporary.open("w", encoding="utf-8") as file:
+        file.write(f'{{\n  "tasks": [\n{lines}\n  ]\n}}\n')
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(temporary, backlog / INDEX_NAME)
+
+
+def validate(backlog: Path = BACKLOG) -> list[str]:
+    """Return every problem found in the index and its task files."""
+    try:
+        entries = load_index(backlog)
+    except BacklogError as error:
+        return [str(error)]
+
+    problems: list[str] = []
+    ids = {entry["id"] for entry in entries}
+    seen: set[str] = set()
+    for entry in entries:
+        task_id = entry["id"]
+        found: list[str] = []
+        if task_id in seen:
+            found.append("duplicate id")
+        seen.add(task_id)
+        if entry["status"] not in STATUSES:
+            found.append(f"unknown status '{entry['status']}'")
+        found += [f"unknown dependency '{item}'" for item in entry["depends_on"] if item not in ids]
+        try:
+            fields, sections = _read_task(backlog / entry["file"])
+        except BacklogError as error:
+            found.append(str(error))
+        else:
+            found += _task_problems(fields, sections)
+            found += [
+                f"{name} differs: index {entry[name]!r}, file {fields[name]!r}"
+                for name in ("id", "depends_on")
+                if name in fields and fields[name] != entry[name]
+            ]
+        problems += [f"{task_id}: {problem}" for problem in found]
+
+    try:
+        graphlib.TopologicalSorter({entry["id"]: entry["depends_on"] for entry in entries}).prepare()
+    except graphlib.CycleError as error:
+        problems.append(f"dependency cycle: {' -> '.join(error.args[1])}")
+    return problems
+
+
+def _pattern_to_regex(pattern: str) -> str:
+    """Translate a pattern; `**/` also matches no folder at all, as in git."""
+    parts = re.split(r"((?:^|(?<=/))\*\*/|\*\*)", pattern)
+    wildcards = {"**/": "(?:.*/)?", "**": ".*"}
+    return "".join(wildcards.get(part, re.escape(part)) for part in parts)
+
+
+def is_allowed(path: str, patterns: list[str]) -> bool:
+    """Match a repository-relative path with `Allowed paths` lines (exact paths and `**`)."""
+    if ".." in path.split("/"):
+        return False
+    return any(
+        re.fullmatch(_pattern_to_regex(pattern), path, re.DOTALL)
+        for line in patterns
+        for pattern in _split_patterns(line)
+    )
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Work with the task backlog.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    validate_parser = commands.add_parser("validate", help="report every problem; exit code 1 if any")
+    validate_parser.add_argument("--backlog", type=Path, default=BACKLOG, help="backlog directory")
+    options = parser.parse_args(arguments)
+    problems = validate(options.backlog)
+    print("\n".join(problems) if problems else "Backlog is valid")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
