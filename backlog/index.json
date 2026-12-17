@@ -14,7 +14,7 @@
     {"id": "E01-T012", "file": "E01-T012-project-skills.md", "status": "done", "depends_on": ["E01-T004", "E01-T009"]},
     {"id": "E01-T013", "file": "E01-T013-epic-closure.md", "status": "done", "depends_on": ["E01-T005", "E01-T008", "E01-T011", "E01-T012"]},
     {"id": "E02-T001", "file": "E02-T001-result-and-error.md", "status": "done", "depends_on": []},
-    {"id": "E02-T002", "file": "E02-T002-money.md", "status": "todo", "depends_on": ["E02-T001"]},
+    {"id": "E02-T002", "file": "E02-T002-money.md", "status": "done", "depends_on": ["E02-T001"]},
     {"id": "E02-T003", "file": "E02-T003-problem-details.md", "status": "todo", "depends_on": ["E02-T001"]},
     {"id": "E02-T004", "file": "E02-T004-exception-handler.md", "status": "todo", "depends_on": ["E02-T003"]},
     {"id": "E02-T005", "file": "E02-T005-structured-logging.md", "status": "todo", "depends_on": ["E02-T003"]},
