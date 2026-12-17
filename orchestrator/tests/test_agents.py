@@ -58,6 +58,37 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Bash(git commit *)", denied)
         self.assertIn("Bash(git push *)", denied)
 
+    def test_should_allow_only_reading_when_building_review_command(self):
+        command = agents.build_review_command()
+        self.assertEqual(command[command.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(command[command.index("--tools") + 1], "Read,Glob,Grep")
+        self.assertEqual(command[command.index("--allowedTools") + 1 :], ["Read", "Glob", "Grep"])
+
+
+class ParseReviewTests(unittest.TestCase):
+    def test_should_read_review_when_answer_ends_with_json(self):
+        answer = '{"approved": false, "reasons": ["use {} here"]}'
+        for output in (answer, f"```json\n{answer}\n```", f"The set {{a}} is wrong.\n\n{answer}\n"):
+            with self.subTest(output):
+                self.assertEqual(agents.parse_review(output), (False, ["use {} here"]))
+
+    def test_should_return_none_when_answer_is_not_a_review(self):
+        outputs = (
+            "",
+            "approved",
+            '{"approved": true, "reasons": [}',
+            '{"approved": true}',
+            '{"approved": "true", "reasons": []}',
+            '{"approved": true, "reasons": "none"}',
+            '{"approved": true, "reasons": [1]}',
+            '[{"approved": true, "reasons": []}]',
+            '{"review": {"approved": true, "reasons": []}}',
+            '{"approved": true, "reasons": []} but the tests are missing',
+        )
+        for output in outputs:
+            with self.subTest(output):
+                self.assertIsNone(agents.parse_review(output))
+
 
 if __name__ == "__main__":
     unittest.main()

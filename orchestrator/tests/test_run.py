@@ -37,6 +37,8 @@ true
 
 GREEN = GateResult(True, None, "")
 RED = GateResult(False, "tests", "Failed T.Should_Work")
+APPROVED = '{"approved": true, "reasons": []}'
+REJECTED = '{"approved": false, "reasons": ["src/new.txt: wrong text", "no test"]}'
 
 
 class RunTests(unittest.TestCase):
@@ -45,6 +47,7 @@ class RunTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.prompts = []
+        self.review_prompts = []
         self.gate_runs = 0
         self.write("src/old.txt", "old")
         self.write("other.txt", "other")
@@ -53,6 +56,8 @@ class RunTests(unittest.TestCase):
         tasks = [{"id": i, "file": f"{i}.md", "status": "todo", "depends_on": []} for i in ("X-1", "X-2")]
         self.write("backlog/index.json", json.dumps({"tasks": tasks}))
         self.git("init", "-q")
+        for name, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            self.git("config", name, value)
         self.commit()
 
     def write(self, name, text):
@@ -61,16 +66,16 @@ class RunTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def git(self, *arguments):
-        subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True)
+        process = subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True, text=True)
+        return process.stdout
 
     def commit(self):
         self.git("add", "-A")
-        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
-        self.git(*identity, "commit", "-q", "-m", "commit")
+        self.git("commit", "-q", "-m", "commit")
 
-    def run_main(self, actions=(), gates=(), arguments=()):
-        """Run with a fake agent that performs one action per attempt and a fake gate."""
-        actions, gates = iter(actions), iter(gates)
+    def run_main(self, actions=(), gates=(), reviews=(), arguments=("--once",)):
+        """Run with a fake agent that performs one action per attempt, a fake gate and a fake reviewer."""
+        actions, gates, reviews = iter(actions), iter(gates), iter(reviews)
 
         def agent(_, prompt):
             self.prompts.append(prompt)
@@ -80,13 +85,18 @@ class RunTests(unittest.TestCase):
             self.gate_runs += 1
             return next(gates)
 
+        def reviewer(_, prompt):
+            self.review_prompts.append(prompt)
+            answer = next(reviews)
+            return answer if isinstance(answer, AgentResult) else AgentResult(True, answer)
+
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = run.main(list(arguments), agent, run_gate, self.root)
+            code = run.main(list(arguments), agent, reviewer, run_gate, self.root)
         return code, output.getvalue()
 
-    def edit(self, name="src/new.txt"):
-        return lambda: self.write(name, "new")
+    def edit(self, name="src/new.txt", text="new"):
+        return lambda: self.write(name, text)
 
     def statuses(self):
         index = json.loads((self.root / "backlog/index.json").read_text(encoding="utf-8"))
@@ -100,18 +110,108 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(self.prompts), attempts)
         self.assertIn(f"- Step: {step}\n- Attempts: {attempts}\n", self.report())
 
-    def test_should_leave_task_doing_when_gate_passes(self):
-        code, output = self.run_main([self.edit()], [GREEN], ["--once"])
+    def test_should_commit_task_when_approved(self):
+        def change():
+            self.write("src/new.txt", "new line")
+            (self.root / "src/old.txt").unlink()
+
+        code, _ = self.run_main([change], [GREEN], [APPROVED])
         self.assertEqual(code, 0)
-        self.assertEqual(self.statuses(), ["doing", "todo"])
-        self.assertIn("gate is green", output)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertEqual(self.git("log", "-1", "--format=%B").strip(), "feat(x): title of X-1 [X-1]")
+        self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), "2")
+        changes = self.git("show", "--format=", "--name-status", "--no-renames", "HEAD").splitlines()
+        self.assertEqual(changes, ["M\tbacklog/index.json", "A\tsrc/new.txt", "D\tsrc/old.txt"])
+        self.assertIn('"status": "done"', self.git("show", "HEAD:backlog/index.json"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
         self.assertIn("Title of X-1", self.prompts[0])
-        self.assertIn("Rules:", self.prompts[0])
         self.assertNotIn("name: implementer", self.prompts[0])
-        self.assertFalse((self.root / "backlog/X-1.failure.md").exists())
+        self.assertNotIn("name: reviewer", self.review_prompts[0])
+        self.assertIn("## Acceptance criteria\n- [ ] Works", self.review_prompts[0])
+        self.assertIn("+++ b/src/new.txt", self.review_prompts[0])
+        self.assertIn("+new line", self.review_prompts[0])
+        self.assertIn("-old", self.review_prompts[0])
+
+    def test_should_send_reasons_when_rejected_then_approved(self):
+        def fix():
+            # The review must not stage anything, or the implementer could not undo changes.
+            self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+            self.write("src/new.txt", "fixed")
+
+        code, _ = self.run_main([self.edit(), fix], [GREEN, GREEN], [REJECTED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.gate_runs, 2)
+        self.assertIn("Step: review\n\n~~~\n- src/new.txt: wrong text\n- no test\n~~~", self.prompts[1])
+        self.assertIn("+fixed", self.review_prompts[1])
+        self.assertEqual(self.git("show", "HEAD:src/new.txt"), "fixed")
+
+    def test_should_block_task_when_rejections_are_exhausted(self):
+        code, _ = self.run_main([self.edit()] * 3, [GREEN] * 3, [REJECTED] * 3)
+        self.assertEqual(code, 1)
+        self.assert_blocked("review", 3)
+        self.assertIn("- no test", self.report())
+        self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), "1")
+        self.assertTrue((self.root / "src/new.txt").exists())
+
+    def test_should_share_retry_budget_when_gate_and_review_fail(self):
+        code, _ = self.run_main([self.edit()] * 3, [RED, GREEN, GREEN], [REJECTED] * 2)
+        self.assertEqual(code, 1)
+        self.assert_blocked("review", 3)
+
+    def test_should_only_review_again_when_answer_is_invalid(self):
+        code, _ = self.run_main([self.edit()], [GREEN], ["Looks good, approved", APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(self.gate_runs, 1)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+
+    def test_should_block_task_when_every_answer_is_invalid(self):
+        code, _ = self.run_main([self.edit()], [GREEN], ["approved"] * 3)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertIn("- Step: review\n- Attempts: 3\n", self.report())
+        self.assertIn("did not answer with the expected JSON:\napproved", self.report())
+
+    def test_should_block_without_retry_when_reviewer_process_fails(self):
+        code, _ = self.run_main([self.edit()], [GREEN], [AgentResult(False, "exit code 1")])
+        self.assertEqual(code, 1)
+        self.assert_blocked("reviewer", 1)
+
+    def test_should_block_task_when_commit_fails(self):
+        hook = self.root / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho refused >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        code, _ = self.run_main([self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(code, 1)
+        self.assert_blocked("commit", 1)
+        self.assertIn("refused", self.report())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_should_run_tasks_until_none_is_ready(self):
+        edits = [self.edit("src/a.txt"), self.edit("src/b.txt")]
+        code, output = self.run_main(edits, [GREEN] * 2, [APPROVED] * 2, [])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "done"])
+        subjects = self.git("log", "--format=%s").splitlines()
+        self.assertEqual(subjects, ["feat(x): title of X-2 [X-2]", "feat(x): title of X-1 [X-1]", "commit"])
+        self.assertIn("No task is ready\nDone (2): X-1, X-2\nBlocked (0): -\n", output)
+
+    def test_should_stop_with_summary_when_task_is_blocked(self):
+        code, output = self.run_main([self.edit()] * 3, [RED] * 3, [], [])
+        self.assertEqual(code, 1)
+        self.assert_blocked("gate: tests", 3)
+        self.assertIn("Done (0): -\nBlocked (1): X-1\nIn progress (0): -\nWaiting (1): X-2\n", output)
+
+    def test_should_keep_first_letter_when_title_starts_with_acronym(self):
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("Title of X-1", "CI workflow"))
+        self.commit()
+        self.run_main([self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(self.git("log", "-1", "--format=%s").strip(), "feat(x): CI workflow [X-1]")
 
     def test_should_send_gate_output_when_retrying(self):
-        code, _ = self.run_main([self.edit(), self.edit()], [RED, GREEN])
+        code, _ = self.run_main([self.edit(), self.edit()], [RED, GREEN], [APPROVED])
         self.assertEqual(code, 0)
         self.assertNotIn("previous attempt failed", self.prompts[0].partition("# Task")[2])
         self.assertIn("# The previous attempt failed\n\nStep: gate: tests", self.prompts[1])
@@ -134,7 +234,7 @@ class RunTests(unittest.TestCase):
             (self.root / "moved.txt").unlink()
             (self.root / "folder/untracked.txt").unlink()
 
-        code, _ = self.run_main([tracked, self.edit("folder/untracked.txt"), undo], [GREEN])
+        code, _ = self.run_main([tracked, self.edit("folder/untracked.txt"), undo], [GREEN], [APPROVED])
         self.assertEqual(code, 0)
         self.assertEqual(self.gate_runs, 1)
         self.assertIn("\nmoved.txt\nother.txt\n", self.prompts[1])
@@ -149,9 +249,9 @@ class RunTests(unittest.TestCase):
 
     def test_should_restore_index_when_agent_changes_it(self):
         delete = (self.root / "backlog/index.json").unlink
-        code, _ = self.run_main([self.edit("backlog/index.json"), delete, self.edit()], [GREEN])
+        code, _ = self.run_main([self.edit("backlog/index.json"), delete, self.edit()], [GREEN], [APPROVED])
         self.assertEqual(code, 0)
-        self.assertEqual(self.statuses(), ["doing", "todo"])
+        self.assertEqual(self.statuses(), ["done", "todo"])
         self.assertIn("backlog/index.json (already restored)", self.prompts[1])
         self.assertIn("backlog/index.json (already restored)", self.prompts[2])
 

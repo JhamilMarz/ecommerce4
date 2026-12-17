@@ -1,5 +1,6 @@
 """Start Claude Code agents as separate processes with limited permissions."""
 
+import json
 import os
 import signal
 import subprocess
@@ -11,6 +12,7 @@ from backlog import Task
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 IMPLEMENTER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "implementer.md"
+REVIEWER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "reviewer.md"
 
 TIMEOUT_SECONDS = 45 * 60
 STOP_SECONDS = 10
@@ -39,37 +41,92 @@ IMPLEMENTER_ALLOWED = (
 # Deny rules win over every allow rule, including those in settings files.
 IMPLEMENTER_DENIED = ("Bash(git commit *)", "Bash(git push *)", "Bash(dotnet nuget push *)")
 
+# Not the model of the task: a mechanical task still needs a careful review.
+REVIEWER_MODEL = "sonnet"
+REVIEWER_TOOLS = ("Read", "Glob", "Grep")
+
 
 class AgentResult(NamedTuple):
     completed: bool  # False when the process failed or exceeded its timeout.
     output: str
 
 
-def build_prompt(task: Task, failure: str | None = None) -> str:
-    """Join the agent rules, the task file and, on a retry, the previous failure."""
-    rules = IMPLEMENTER_RULES.read_text(encoding="utf-8")
+class Review(NamedTuple):
+    approved: bool
+    reasons: list[str]
+
+
+def _read_rules(path: Path) -> str:
+    """Return the text of an agent file without its front matter."""
+    rules = path.read_text(encoding="utf-8")
     if rules.startswith("---\n"):
         rules = rules.split("\n---\n", 1)[1]
-    parts = [rules.strip(), f"# Task\n\n{task.path.read_text(encoding='utf-8').strip()}"]
+    return rules.strip()
+
+
+def _task_section(task: Task) -> str:
+    return f"# Task\n\n{task.path.read_text(encoding='utf-8').strip()}"
+
+
+def build_prompt(task: Task, failure: str | None = None) -> str:
+    """Join the agent rules, the task file and, on a retry, the previous failure."""
+    parts = [_read_rules(IMPLEMENTER_RULES), _task_section(task)]
     if failure:
         parts.append(f"# The previous attempt failed\n\n{failure}")
     return "\n\n".join(parts) + "\n"
 
 
-def build_command(model: str) -> list[str]:
+def build_review_prompt(task: Task, diff: str) -> str:
+    """Join the reviewer rules, the task file and the diff."""
+    return f"{_read_rules(REVIEWER_RULES)}\n\n{_task_section(task)}\n\n# Diff\n\n<diff>\n{diff.rstrip()}\n</diff>\n"
+
+
+def parse_review(output: str) -> Review | None:
+    """Read the JSON object that ends the answer; return None when there is no valid one."""
+    # Models sometimes add a sentence before the JSON or a code fence around it.
+    text = output.strip().removesuffix("```").rstrip()
+    start = text.find("{")
+    while start != -1:
+        try:
+            answer = json.loads(text[start:])
+        except (ValueError, RecursionError):
+            start = text.find("{", start + 1)
+            continue
+        approved, reasons = answer.get("approved"), answer.get("reasons")
+        if (
+            isinstance(approved, bool)
+            and isinstance(reasons, list)
+            and all(isinstance(reason, str) for reason in reasons)
+        ):
+            return Review(approved, reasons)
+        return None
+    return None
+
+
+def _base_command(model: str, permission_mode: str, tools: tuple[str, ...]) -> list[str]:
     """The prompt goes to stdin, because the tool options accept any number of values."""
     return [
         "claude", "-p",
         "--model", model,
-        "--permission-mode", "acceptEdits",
+        "--permission-mode", permission_mode,
         "--permission-prompts", "none",
         # Personal settings and MCP servers must not widen what an agent can do.
         "--setting-sources", "project",
         "--strict-mcp-config",
-        "--tools", ",".join(IMPLEMENTER_TOOLS),
+        "--tools", ",".join(tools),
+    ]  # fmt: skip
+
+
+def build_command(model: str) -> list[str]:
+    return [
+        *_base_command(model, "acceptEdits", IMPLEMENTER_TOOLS),
         "--allowedTools", *IMPLEMENTER_ALLOWED,
         "--disallowedTools", *IMPLEMENTER_DENIED,
     ]  # fmt: skip
+
+
+def build_review_command() -> list[str]:
+    return [*_base_command(REVIEWER_MODEL, "dontAsk", REVIEWER_TOOLS), "--allowedTools", *REVIEWER_TOOLS]
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -120,3 +177,7 @@ def run_process(
 
 def run_implementer(task: Task, prompt: str) -> AgentResult:
     return run_process(build_command(task.model), prompt)
+
+
+def run_reviewer(task: Task, prompt: str) -> AgentResult:
+    return run_process(build_review_command(), prompt)
