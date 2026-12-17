@@ -43,6 +43,8 @@ internal static class TenantsErrors
 Codes are never renamed or reused once released.
 
 ## Generic codes (SharedKernel)
+Defined once in `Platform.SharedKernel.Results` (`GeneralErrorCodes`, `ValidationErrorCodes`); a test keeps this table and the code in sync.
+
 | Code | Meaning |
 |---|---|
 | `GENERAL.VALIDATION` | Request failed validation; see `errors`. |
@@ -52,7 +54,11 @@ Codes are never renamed or reused once released.
 | `GENERAL.CONFLICT` | Concurrency or uniqueness conflict. |
 | `GENERAL.RATE_LIMITED` | Too many requests (429). |
 | `GENERAL.UNEXPECTED` | Unhandled error; use `traceId` for support. |
-| `VALIDATION.REQUIRED`, `VALIDATION.MAX_LENGTH`, `VALIDATION.INVALID_FORMAT`, … | Field-level validation codes. |
+| `VALIDATION.REQUIRED` | Field: value missing or empty. |
+| `VALIDATION.MAX_LENGTH` | Field: value too long. |
+| `VALIDATION.INVALID_FORMAT` | Field: wrong format (email, code, …). |
+| `VALIDATION.OUT_OF_RANGE` | Field: value outside the allowed range. |
+| `VALIDATION.INVALID` | Field: fallback when a rule has no specific code. |
 
 Module codes are listed in each module `CLAUDE.md`; a generated catalog will replace manual lists (backlog task).
 

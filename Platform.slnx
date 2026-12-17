@@ -8,5 +8,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/Platform.Architecture.Tests/Platform.Architecture.Tests.csproj" />
     <Project Path="tests/Platform.Host.Tests/Platform.Host.Tests.csproj" />
+    <Project Path="tests/Platform.SharedKernel.Tests/Platform.SharedKernel.Tests.csproj" />
   </Folder>
 </Solution>
