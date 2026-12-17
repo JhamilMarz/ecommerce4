@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.SharedKernel.Results;
 
 namespace Platform.Host.Tests;
 
@@ -18,6 +19,8 @@ public sealed class HostStartupTests(WebApplicationFactory<Program> factory)
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains(GeneralErrorCodes.NotFound, body, StringComparison.Ordinal);
     }
 
     [Fact]

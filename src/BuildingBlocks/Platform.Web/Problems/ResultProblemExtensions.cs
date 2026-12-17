@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Platform.SharedKernel.Results;
 
 namespace Platform.Web.Problems;
@@ -7,8 +6,6 @@ namespace Platform.Web.Problems;
 /// <summary>Maps a failed <see cref="Result"/> to an RFC 9457 Problem Details response.</summary>
 public static class ResultProblemExtensions
 {
-    private const string TypeBaseUri = "https://errors.platform.local/";
-
     /// <summary>
     /// Turns a failed <see cref="Result"/> or <see cref="Result{T}"/> into a Problem Details response
     /// with the status of its <see cref="ErrorType"/>.
@@ -23,13 +20,7 @@ public static class ResultProblemExtensions
         }
 
         var error = result.Error;
-        var problem = new ProblemDetails
-        {
-            Type = TypeFor(error.Code),
-            Title = error.Description,
-            Status = StatusFor(error.Type),
-        };
-        problem.Extensions["code"] = error.Code;
+        var problem = PlatformProblems.Create(error.Code, error.Description, StatusFor(error.Type));
         if (error is ValidationError validation)
         {
             problem.Extensions["errors"] = validation.Errors;
@@ -49,8 +40,4 @@ public static class ResultProblemExtensions
         ErrorType.BusinessRule => StatusCodes.Status422UnprocessableEntity,
         _ => StatusCodes.Status500InternalServerError,
     };
-
-    /// <summary><c>TENANT.KEY_TAKEN</c> → <c>https://errors.platform.local/tenant/key-taken</c>.</summary>
-    private static string TypeFor(string code) =>
-        TypeBaseUri + code.ToLowerInvariant().Replace('.', '/').Replace('_', '-');
 }

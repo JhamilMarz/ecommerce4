@@ -16,7 +16,7 @@
     {"id": "E02-T001", "file": "E02-T001-result-and-error.md", "status": "done", "depends_on": []},
     {"id": "E02-T002", "file": "E02-T002-money.md", "status": "done", "depends_on": ["E02-T001"]},
     {"id": "E02-T003", "file": "E02-T003-problem-details.md", "status": "done", "depends_on": ["E02-T001"]},
-    {"id": "E02-T004", "file": "E02-T004-exception-handler.md", "status": "todo", "depends_on": ["E02-T003"]},
+    {"id": "E02-T004", "file": "E02-T004-exception-handler.md", "status": "done", "depends_on": ["E02-T003"]},
     {"id": "E02-T005", "file": "E02-T005-structured-logging.md", "status": "todo", "depends_on": ["E02-T003"]},
     {"id": "E02-T006", "file": "E02-T006-module-registration.md", "status": "todo", "depends_on": ["E02-T003"]},
     {"id": "E02-T007", "file": "E02-T007-mediator-behaviors.md", "status": "todo", "depends_on": ["E02-T005", "E02-T006"]},

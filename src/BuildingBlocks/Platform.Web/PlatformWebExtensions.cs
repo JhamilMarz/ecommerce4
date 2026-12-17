@@ -21,6 +21,7 @@ public static class PlatformWebExtensions
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddProblemDetails(options => options.CustomizeProblemDetails = ProblemDetailsEnricher.Enrich);
+        services.AddExceptionHandler<GlobalExceptionHandler>();
 
         return services;
     }
@@ -43,6 +44,16 @@ public static class PlatformWebExtensions
             activity.SetIdFormat(ActivityIdFormat.W3C);
             activity.Start();
             await next(context).ConfigureAwait(false);
+        });
+
+        app.UseExceptionHandler();
+
+        // Only runs for 4xx/5xx responses without a body, so responses already written are left alone.
+        app.UseStatusCodePages(static context =>
+        {
+            var httpContext = context.HttpContext;
+            var problem = PlatformProblems.ForStatus(httpContext.Response.StatusCode);
+            return new PlatformProblemResult(problem).ExecuteAsync(httpContext);
         });
 
         return app;

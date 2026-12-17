@@ -52,6 +52,8 @@ Defined once in `Platform.SharedKernel.Results` (`GeneralErrorCodes`, `Validatio
 | `GENERAL.FORBIDDEN` | Missing permission. |
 | `GENERAL.NOT_FOUND` | Route or resource not found. |
 | `GENERAL.CONFLICT` | Concurrency or uniqueness conflict. |
+| `GENERAL.METHOD_NOT_ALLOWED` | Route exists, HTTP method not supported (405). |
+| `GENERAL.UNSUPPORTED_MEDIA_TYPE` | Request content type not supported (415). |
 | `GENERAL.RATE_LIMITED` | Too many requests (429). |
 | `GENERAL.UNEXPECTED` | Unhandled error; use `traceId` for support. |
 | `VALIDATION.REQUIRED` | Field: value missing or empty. |

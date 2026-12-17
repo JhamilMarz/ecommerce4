@@ -8,6 +8,8 @@ public static class GeneralErrorCodes
     public const string Forbidden = "GENERAL.FORBIDDEN";
     public const string NotFound = "GENERAL.NOT_FOUND";
     public const string Conflict = "GENERAL.CONFLICT";
+    public const string MethodNotAllowed = "GENERAL.METHOD_NOT_ALLOWED";
+    public const string UnsupportedMediaType = "GENERAL.UNSUPPORTED_MEDIA_TYPE";
     public const string RateLimited = "GENERAL.RATE_LIMITED";
     public const string Unexpected = "GENERAL.UNEXPECTED";
 }
