@@ -174,17 +174,6 @@ public sealed partial class LoggingTests
             .Select(scope => scope.GetProperty(key).GetString()!)
             .First();
 
-    private sealed class ManualTimeProvider : TimeProvider
-    {
-        private long _ticks;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
-
-        public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
-    }
-
     /// <summary>Renders each entry with the formatter the console uses, without redirecting the console.</summary>
     private sealed class JsonLoggerProvider : ILoggerProvider, ISupportExternalScope
     {

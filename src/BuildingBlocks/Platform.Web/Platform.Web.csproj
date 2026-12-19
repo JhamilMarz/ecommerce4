@@ -4,6 +4,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Mediator.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../Platform.SharedKernel/Platform.SharedKernel.csproj" />
   </ItemGroup>
 </Project>

@@ -1,3 +1,5 @@
+using System.CodeDom.Compiler;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Fluent;
@@ -57,6 +59,32 @@ internal static partial class BoundaryRules
                     "is public"),
                 "not be public, except the <X>Module entry point and EF Core migrations")
             .WithoutRequiringPositiveResults();
+
+    /// <summary>
+    /// Modules grant <c>InternalsVisibleTo</c> to the host for the generated mediator (ADR-0004), so the compiler
+    /// no longer stops host code from using module internals. This rule does.
+    /// </summary>
+    /// <param name="isHostCode"><see cref="IsHostCode"/>, or the selection of the fixtures.</param>
+    public static IArchRule HostUsesOnlyModuleEntryPoints(Func<IType, bool> isHostCode) =>
+        Types()
+            .That().FollowCustomPredicate(
+                type => isHostCode(type) && !IsGeneratedByMediator(type),
+                "are host code")
+            .Should().FollowCustomCondition(
+                type => NotDependOn(
+                    type,
+                    target => ModuleNamespace.Of(target) is not null && !IsEntryPoint(target)),
+                "use only the <X>Module entry point of a module")
+            .WithoutRequiringPositiveResults();
+
+    /// <summary>Selects by assembly: the <c>Program</c> of the host is in the global namespace.</summary>
+    public static bool IsHostCode(IType type) =>
+        new AssemblyName(type.Assembly.FullName).Name == "Platform.Host";
+
+    private static bool IsGeneratedByMediator(IType type) =>
+        type.AttributeInstances.Any(attribute =>
+            attribute.Type.FullName == typeof(GeneratedCodeAttribute).FullName
+            && attribute.AttributeArguments.Any(argument => argument.Value is "Mediator.SourceGenerator"));
 
     private static bool IsModuleImplementation(IType type) =>
         ModuleNamespace.Of(type) is { IsContracts: false };

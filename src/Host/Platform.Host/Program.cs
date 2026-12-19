@@ -9,6 +9,9 @@ IModule[] modules = [];
 builder.Services.AddPlatformWeb();
 builder.Services.AddModules(builder.Configuration, modules);
 
+// Generated code. Scoped, because handlers use the DbContext of the request.
+builder.Services.AddMediator(options => options.ServiceLifetime = ServiceLifetime.Scoped);
+
 var app = builder.Build();
 
 app.UsePlatformWeb();

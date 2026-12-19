@@ -1,4 +1,5 @@
 using System.Net;
+using Mediator;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,5 +29,13 @@ public sealed class HostStartupTests(WebApplicationFactory<Program> factory)
     {
         Assert.Same(TimeProvider.System, factory.Services.GetRequiredService<TimeProvider>());
         Assert.NotNull(factory.Services.GetService<IProblemDetailsService>());
+    }
+
+    [Fact]
+    public void Should_ResolveMediator_When_HostStarts()
+    {
+        using var scope = factory.Services.CreateScope();
+
+        Assert.NotNull(scope.ServiceProvider.GetService<ISender>());
     }
 }

@@ -32,6 +32,32 @@ public sealed class BoundaryRulesTests
         BoundaryRules.OnlyModuleEntryPointIsPublic.Check(Architectures.Platform);
 
     [Fact]
+    public void Should_Hold_When_HostUsesModules() =>
+        BoundaryRules.HostUsesOnlyModuleEntryPoints(BoundaryRules.IsHostCode).Check(Architectures.Platform);
+
+    /// <summary>The rule accepts an empty selection, so prove that it does select the host.</summary>
+    [Fact]
+    public void Should_SelectOnlyHostAssembly_When_SelectingHostCode()
+    {
+        var selected = Architectures.Platform.Types.Where(BoundaryRules.IsHostCode).Select(type => type.FullName).ToList();
+
+        Assert.Contains("Program", selected);
+        Assert.DoesNotContain("Platform.Web.PlatformWebExtensions", selected);
+    }
+
+    [Fact]
+    public void Should_Fail_When_HostUsesModuleInternals() =>
+        AssertDetects(
+            BoundaryRules.HostUsesOnlyModuleEntryPoints(type => type.Namespace.FullName == "Platform.Host"),
+            "use only the <X>Module entry point of a module",
+            "Platform.Host.GeneratedByOther",
+            "Platform.Host.UsesContracts",
+            "Platform.Host.UsesModuleAsTypeArgument",
+            "Platform.Host.UsesModuleAsTypeOf",
+            "Platform.Host.UsesModuleInLambda",
+            "Platform.Host.UsesModuleInternal");
+
+    [Fact]
     public void Should_Fail_When_ModuleUsesAnotherModuleImplementation() =>
         AssertDetects(
             BoundaryRules.ModulesUseOtherModulesOnlyThroughContracts,
