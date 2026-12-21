@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -59,6 +60,32 @@ public static class MultiTenancyExtensions
             .UseNpgsql(connectionString, configureNpgsql)
             .AddInterceptors(provider.GetRequiredService<TenantSearchPathInterceptor>()));
         return services;
+    }
+
+    /// <summary>
+    /// Opts a tenant DbContext into lazy schema provisioning: registers the in-memory set of ready schemas. Add the
+    /// middleware with <see cref="UseTenantSchema{TContext}"/>. Hosts without tenant schemas do not call it.
+    /// </summary>
+    public static IServiceCollection AddTenantSchema<TContext>(this IServiceCollection services)
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddPlatformMultiTenancy();
+        services.TryAddSingleton<TenantSchemaProvisioner<TContext>>();
+        return services;
+    }
+
+    /// <summary>
+    /// Migrates the schema of the tenant of the request on its first request, before the endpoint runs. Call after
+    /// authentication. Needs <see cref="AddTenantSchema{TContext}"/> and an <c>IErrorLog</c> (<c>AddPlatformWeb</c>).
+    /// </summary>
+    public static IApplicationBuilder UseTenantSchema<TContext>(this IApplicationBuilder app)
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        return app.UseMiddleware<TenantSchemaMiddleware<TContext>>();
     }
 
     /// <summary>

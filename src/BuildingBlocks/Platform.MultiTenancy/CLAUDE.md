@@ -17,12 +17,11 @@ Namespace `Platform.MultiTenancy`.
   - Otherwise, under a session advisory lock per schema (`pg_advisory_lock(1414745393, hashtext(schema))`): creates `public.tenant_schema_versions` (own xact lock), `CREATE SCHEMA IF NOT EXISTS`, `Database.MigrateAsync`, then upserts the version row (`migrated_at` from `TimeProvider`).
   - A failing migration propagates; the version row stays; the next run resumes. No migrations in `TContext` → `InvalidOperationException`.
   - `public.tenant_schema_versions` (product DB): `schema_name`, `db_context` (type name), `tenant_id`, `tenant_key`, `last_migration`, `migrated_at`; PK (`schema_name`, `db_context`).
+- Lazy provisioning, opt-in: `services.AddTenantSchema<TContext>()` + `app.UseTenantSchema<TContext>()` after authentication (needs `IErrorLog`). No tenant → untouched. Ready schemas in memory: later requests do no I/O. Concurrent first requests share one `MigrateAsync`. Failure → 500 `GENERAL.UNEXPECTED` + error log entry, not marked ready, next request retries.
 
 ```csharp
 builder.Services.AddTenantDbContext<ProductsDbContext>(connectionString);
-
 await using var scope = scopeFactory.CreateTenantScope(tenant);   // background job
-var db = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
 await migrator.MigrateAsync<ProductsDbContext>(tenant, ct);       // provisioning / startup runner
 ```
 
@@ -34,7 +33,7 @@ await migrator.MigrateAsync<ProductsDbContext>(tenant, ct);       // provisionin
 - Connections opened outside EF (`GetDbConnection().Open()`) skip the interceptor; use `Database.OpenConnection()`.
 
 ## Not here
-- When the migrator runs: lazy provisioning (E03-T009), startup runner (E03-T010). Tenant lifecycle, suspension and schema deletion (E04).
+- Startup runner (E03-T010). Tenant lifecycle, suspension and schema deletion (E04).
 
 ## Test
 `dotnet test tests/Platform.MultiTenancy.Tests` (needs Docker).
