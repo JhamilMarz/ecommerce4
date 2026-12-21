@@ -67,6 +67,7 @@ Change tasks use the same format with `epic: changes`, live in `backlog/changes/
 | `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`) |
 | `implementer` | `unparsed` | last 40 lines of an answer without a valid block |
 | `reviewer` | `review-note` | `notes` of the review JSON |
+| `orchestrator` | `process` | each distinct permission denial of the task |
 
 `path` is `""` when the finding has no file.
 
@@ -130,10 +131,10 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Retries and stuck detection | 3 attempts; a retry without changes stops early | Done |
 | Timeout | 45 minutes per agent run | Done |
 | Turn and spend caps per agent | `--max-turns`, `--max-budget-usd` | Done |
-| Usage limit of the plan | pause when the limit is reached | Planned (C-004) |
-| Per-run cap | limit what one `run.py` call uses | Planned (C-004) |
-| Metrics | usage of each agent run | Planned (C-004) |
-| Permission denials | report denied tool calls | Planned (C-004) |
+| Usage limit of the plan | an `is_error` answer with `hit your` + `limit`, or `api_error_status` 429: the attempt is undone, the task is `todo` again, the message with the reset time is printed, exit code 2; no failure file, no retry | Done |
+| Per-run cap | `run.py --max-tasks N` stops after N committed tasks; `--max-cost USD` starts no task once the estimated spend reached it; the run total of tasks, turns and USD is printed | Done |
+| Metrics | one line per agent run in `backlog/metrics.jsonl` (task, role, attempt, model, effort, is_error, turns, duration, cost, tokens, denial count), part of the task commit; agents run with `--output-format json` | Done |
+| Permission denials | each distinct denial of a task becomes an inbox entry (`source` `orchestrator`, `type` `process`) naming tool and command or path | Done |
 | Findings inbox and triage | `backlog/inbox.jsonl`, triage task per epic | Done |
 | Context size checks | gate check | Planned (C-005) |
 | Secret scan | gate check | Planned (C-005) |

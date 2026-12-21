@@ -43,6 +43,8 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
 ```bash
 python3 orchestrator/run.py --dry-run   # show the next task, run nothing
 python3 orchestrator/run.py --once      # run one task
+python3 orchestrator/run.py --max-tasks 3   # stop after 3 committed tasks
+python3 orchestrator/run.py --max-cost 5    # start no task once the run spent an estimated 5 USD
 python3 orchestrator/run.py             # run all ready tasks
 ```
 

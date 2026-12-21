@@ -18,6 +18,7 @@ REVIEWER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "reviewer.md"
 TIMEOUT_SECONDS = 45 * 60
 STOP_SECONDS = 10
 MAX_FAILURE_LINES = 20
+MAX_TARGET_CHARS = 300
 
 FOLLOWUP_TYPES = ("defect", "convention", "deferred", "doc-drift", "process")
 FOLLOWUPS_BLOCK = re.compile(r"^[ \t]*```[ \t]*followups[ \t\r]*\n(.*?)^[ \t]*```[ \t\r]*$", re.MULTILINE | re.DOTALL)
@@ -64,9 +65,17 @@ REVIEWER_MAX_TURNS = 25
 REVIEWER_MAX_BUDGET_USD = 1
 
 
-class AgentResult(NamedTuple):
+class ProcessResult(NamedTuple):
     completed: bool  # False when the process failed or exceeded its timeout.
     output: str
+
+
+class AgentResult(NamedTuple):
+    completed: bool  # False when the process failed, timed out or answered with an error.
+    output: str  # The `result` field of the answer; on a failure, the problem and the last lines.
+    metrics: dict | None = None  # Usage numbers of the run; None when the answer was not valid JSON.
+    denials: tuple[dict[str, str], ...] = ()  # Distinct denied tool calls: `tool` and `target`.
+    limit: bool = False  # The usage limit of the plan was hit; `output` has the message and the reset time.
 
 
 class Review(NamedTuple):
@@ -169,6 +178,7 @@ def _base_command(
         "--max-turns", str(max_turns),
         "--max-budget-usd", str(max_budget_usd),
         "--permission-mode", permission_mode,
+        "--output-format", "json",
         "--permission-prompts", "none",
         # Personal settings and MCP servers must not widen what an agent can do.
         "--setting-sources", "project",
@@ -205,10 +215,8 @@ def _stop(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def run_process(
-    command: list[str], prompt: str, directory: Path = REPOSITORY_ROOT, timeout: float = TIMEOUT_SECONDS
-) -> AgentResult:
-    """Run a command with the prompt as stdin and capture its combined output."""
+def _execute(command: list[str], prompt: str, directory: Path, timeout: float) -> tuple[str | None, str]:
+    """Run a command with the prompt as stdin; return the problem, if any, and the combined output."""
     # Files instead of pipes: a background process that keeps a pipe open would block the read.
     with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout:
         stdin.write(prompt.encode())
@@ -219,7 +227,7 @@ def run_process(
                 command, cwd=directory, stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT, start_new_session=True
             )
         except OSError as error:
-            return AgentResult(False, f"Cannot run {command[0]}: {error}")
+            return f"Cannot run {command[0]}: {error}", ""
         try:
             code = process.wait(timeout)
             if code != 0:
@@ -232,15 +240,83 @@ def run_process(
             _stop(process)
             raise
         stdout.seek(0)
-        output = stdout.read().decode(errors="replace").strip()
+        return problem, stdout.read().decode(errors="replace").strip()
+
+
+def _failure(problem: str, output: str) -> str:
+    return "\n".join([problem, *output.splitlines()[-MAX_FAILURE_LINES:]])
+
+
+def run_process(
+    command: list[str], prompt: str, directory: Path = REPOSITORY_ROOT, timeout: float = TIMEOUT_SECONDS
+) -> ProcessResult:
+    """Run a command with the prompt as stdin and capture its combined output."""
+    problem, output = _execute(command, prompt, directory, timeout)
     if problem is None:
-        return AgentResult(True, output)
-    return AgentResult(False, "\n".join([problem, *output.splitlines()[-MAX_FAILURE_LINES:]]))
+        return ProcessResult(True, output)
+    return ProcessResult(False, _failure(problem, output))
+
+
+def _number(value: object) -> int | float:
+    return value if isinstance(value, int | float) and not isinstance(value, bool) else 0
+
+
+def _denial(entry: object) -> dict[str, str]:
+    """Name the tool and the command or path of a denied call."""
+    entry = entry if isinstance(entry, dict) else {}
+    arguments = entry.get("tool_input")
+    arguments = arguments if isinstance(arguments, dict) else {}
+    target = next((arguments[key] for key in ("command", "file_path", "path", "pattern") if arguments.get(key)), None)
+    if target is None:
+        target = json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+    return {"tool": str(entry.get("tool_name", "unknown")), "target": str(target)[:MAX_TARGET_CHARS]}
+
+
+def is_usage_limit(data: dict, text: str) -> bool:
+    """The plan usage limit stops an agent with an error answer; the message names the reset time."""
+    if not data.get("is_error"):
+        return False
+    lowered = text.lower()
+    return data.get("api_error_status") == 429 or ("hit your" in lowered and "limit" in lowered)
+
+
+def parse_output(problem: str | None, output: str) -> AgentResult:
+    """Read the JSON answer of `--output-format json`; without it the run is a failed agent, as before."""
+    try:
+        data = json.loads(output)
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict) or not ("result" in data or "is_error" in data):
+        return AgentResult(False, _failure(problem or "The agent did not answer with valid JSON", output))
+    text = data["result"] if isinstance(data.get("result"), str) else ""
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    denials = data.get("permission_denials") if isinstance(data.get("permission_denials"), list) else []
+    metrics = {
+        "is_error": bool(data.get("is_error")),
+        "num_turns": _number(data.get("num_turns")),
+        "duration_ms": _number(data.get("duration_ms")),
+        "total_cost_usd": _number(data.get("total_cost_usd")),
+        "input_tokens": _number(usage.get("input_tokens")),
+        "output_tokens": _number(usage.get("output_tokens")),
+        "cache_read_input_tokens": _number(usage.get("cache_read_input_tokens")),
+        "cache_creation_input_tokens": _number(usage.get("cache_creation_input_tokens")),
+        "permission_denials": len(denials),
+    }
+    distinct = tuple({tuple(item.items()): item for item in map(_denial, denials)}.values())
+    if is_usage_limit(data, text):
+        return AgentResult(False, text, metrics, distinct, True)
+    if problem is not None or metrics["is_error"]:
+        return AgentResult(False, _failure(problem or "The agent reported an error", text), metrics, distinct)
+    return AgentResult(True, text, metrics, distinct)
+
+
+def run_agent(command: list[str], prompt: str) -> AgentResult:
+    return parse_output(*_execute(command, prompt, REPOSITORY_ROOT, TIMEOUT_SECONDS))
 
 
 def run_implementer(task: Task, prompt: str) -> AgentResult:
-    return run_process(build_command(task.model, implementer_effort(task)), prompt)
+    return run_agent(build_command(task.model, implementer_effort(task)), prompt)
 
 
 def run_reviewer(task: Task, prompt: str) -> AgentResult:
-    return run_process(build_review_command(), prompt)
+    return run_agent(build_review_command(), prompt)

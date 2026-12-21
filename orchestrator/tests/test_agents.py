@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import time
@@ -47,6 +48,75 @@ class RunProcessTests(unittest.TestCase):
             self.assertFalse(marker.exists())
 
 
+def answer(**fields):
+    data = {"type": "result", "is_error": False, "result": "done", "num_turns": 4, "duration_ms": 1200}
+    data |= {"total_cost_usd": 0.5, "usage": {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3}}
+    return json.dumps(data | fields)
+
+
+class ParseOutputTests(unittest.TestCase):
+    def test_should_use_result_field_and_read_metrics_when_answer_is_json(self):
+        result = agents.parse_output(None, answer())
+        self.assertTrue(result.completed)
+        self.assertEqual(result.output, "done")
+        self.assertEqual(result.metrics["num_turns"], 4)
+        self.assertEqual(result.metrics["total_cost_usd"], 0.5)
+        self.assertEqual(result.metrics["cache_read_input_tokens"], 3)
+        self.assertEqual(result.metrics["cache_creation_input_tokens"], 0)
+        self.assertEqual(result.metrics["permission_denials"], 0)
+        self.assertFalse(result.limit)
+
+    def test_should_fail_with_last_lines_when_output_is_not_json(self):
+        text = "\n".join(f"line {n}" for n in range(100))
+        result = agents.parse_output(None, text)
+        self.assertFalse(result.completed)
+        self.assertIsNone(result.metrics)
+        self.assertIn("did not answer with valid JSON", result.output)
+        self.assertIn("line 99", result.output)
+        self.assertNotIn("line 50\n", result.output)
+
+    def test_should_keep_process_problem_when_output_is_not_json(self):
+        result = agents.parse_output("The agent exceeded its timeout of 5 seconds", "partial")
+        self.assertFalse(result.completed)
+        self.assertEqual(result.output, "The agent exceeded its timeout of 5 seconds\npartial")
+
+    def test_should_fail_when_answer_is_error(self):
+        result = agents.parse_output(None, answer(is_error=True, result="max turns"))
+        self.assertFalse(result.completed)
+        self.assertFalse(result.limit)
+        self.assertIn("max turns", result.output)
+        self.assertTrue(result.metrics["is_error"])
+
+    def test_should_fail_when_exit_code_is_not_zero_but_answer_is_json(self):
+        result = agents.parse_output("The agent process failed with exit code 1", answer())
+        self.assertFalse(result.completed)
+        self.assertEqual(result.metrics["num_turns"], 4)
+
+    def test_should_detect_usage_limit_by_message_or_status(self):
+        message = "You've hit your session limit · resets 3pm"
+        for fields in ({"result": message}, {"result": "x", "api_error_status": 429}):
+            result = agents.parse_output("exit code 1", answer(is_error=True, **fields))
+            self.assertTrue(result.limit)
+            self.assertFalse(result.completed)
+        self.assertEqual(agents.parse_output(None, answer(is_error=True, result=message)).output, message)
+
+    def test_should_not_detect_usage_limit_when_answer_is_not_an_error(self):
+        self.assertFalse(agents.parse_output(None, answer(result="hit your limit")).limit)
+
+    def test_should_return_distinct_denials_with_tool_and_target(self):
+        denials = [
+            {"tool_name": "Bash", "tool_input": {"command": "curl x"}},
+            {"tool_name": "Bash", "tool_input": {"command": "curl x"}},
+            {"tool_name": "Write", "tool_input": {"file_path": ".claude/a.md", "content": "c"}},
+        ]
+        result = agents.parse_output(None, answer(permission_denials=denials))
+        self.assertEqual(result.metrics["permission_denials"], 3)
+        self.assertEqual(
+            result.denials,
+            ({"tool": "Bash", "target": "curl x"}, {"tool": "Write", "target": ".claude/a.md"}),
+        )
+
+
 def option(command, name):
     return command[command.index(name) + 1]
 
@@ -83,6 +153,10 @@ class EffortTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_should_ask_for_json_output_when_building_commands(self):
+        self.assertEqual(option(agents.build_command("sonnet", "high"), "--output-format"), "json")
+        self.assertEqual(option(agents.build_review_command(), "--output-format"), "json")
+
     def test_should_pass_pinned_model_id_when_given_alias(self):
         for alias in ("opus", "sonnet", "haiku"):
             with self.subTest(alias):
@@ -101,9 +175,10 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(option(command, "--max-budget-usd"), budget)
 
     def test_should_pass_effort_of_task_when_running_implementer(self):
-        with mock.patch("agents.run_process") as run_process:
-            agents.run_implementer(task(effort="low"), "prompt")
-        self.assertEqual(option(run_process.call_args.args[0], "--effort"), "low")
+        with mock.patch("agents._execute", return_value=(None, answer())) as execute:
+            result = agents.run_implementer(task(effort="low"), "prompt")
+        self.assertEqual(option(execute.call_args.args[0], "--effort"), "low")
+        self.assertEqual(result.output, "done")
 
     def test_should_limit_permissions_when_building_command(self):
         command = agents.build_command("haiku", "medium")

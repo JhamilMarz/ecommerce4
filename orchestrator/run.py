@@ -1,6 +1,6 @@
 """Run backlog tasks with agents, one at a time. Design: docs/agent-workflow.md.
 
-Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID]
+Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID] [--max-tasks N] [--max-cost USD]
 """
 
 import argparse
@@ -33,6 +33,9 @@ PROPOSAL = "backlog/proposal/"
 # Files the orchestrator writes: an agent may change them only when `Allowed paths` list them.
 INDEX = f"backlog/{backlog.INDEX_NAME}"
 INBOX = f"backlog/{backlog.INBOX_NAME}"
+METRICS = "backlog/metrics.jsonl"
+
+LIMIT_EXIT_CODE = 2
 
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
@@ -40,6 +43,26 @@ Gate = Callable[[], GateResult]
 
 class OrchestratorError(Exception):
     """The orchestrator cannot start or continue."""
+
+
+class UsageLimitReached(Exception):
+    """An agent stopped because the usage limit of the plan was hit; the message has the reset time."""
+
+
+@dataclasses.dataclass
+class Totals:
+    """What one `run.py` call has used; the cost is the client's estimate at list price."""
+
+    tasks: int = 0
+    turns: int = 0
+    cost: float = 0.0
+
+    def add(self, records: list[dict]) -> None:
+        self.turns += sum(record["num_turns"] for record in records)
+        self.cost += sum(record["total_cost_usd"] for record in records)
+
+    def line(self) -> str:
+        return f"Run total: {self.tasks} tasks, {self.turns} turns, {self.cost:.4f} USD estimated"
 
 
 class Failure(NamedTuple):
@@ -104,12 +127,14 @@ def _restore(path: Path, content: bytes | None) -> None:
         path.write_bytes(content)
 
 
-def _path_violations(task: Task, root: Path, index: bytes, inbox: bytes | None) -> list[str]:
-    """Return changed files outside `Allowed paths`; undo changes to the index and the inbox.
+def _path_violations(
+    task: Task, root: Path, index: bytes, inbox: bytes | None, metrics: bytes | None
+) -> list[str]:
+    """Return changed files outside `Allowed paths`; undo changes to the index, the inbox and the metrics.
 
-    These two are compared with the given content, not with HEAD, so what the orchestrator wrote does not count.
+    These are compared with the given content, not with HEAD, so what the orchestrator wrote does not count.
     """
-    expected = {INDEX: index, INBOX: inbox}
+    expected = {INDEX: index, INBOX: inbox, METRICS: metrics}
     targets = {str(proposal.relative_to(root)): target for target, proposal in _proposals(root).items()}
     violations = [
         path
@@ -128,16 +153,47 @@ def _inbox_entries(root: Path) -> list[str]:
     return [line for line in content.decode(errors="replace").splitlines() if line.strip()]
 
 
-def _store(task: Task, findings: list[dict[str, str]], root: Path) -> None:
-    """Append one line per finding to the inbox."""
-    if not findings:
+def _append(name: str, rows: list[dict], root: Path) -> None:
+    """Append one JSON line per row to a file."""
+    if not rows:
         return
-    content = _read(root / INBOX) or b""
+    content = _read(root / name) or b""
     if content and not content.endswith(b"\n"):
         content += b"\n"
-    lines = "".join(json.dumps({"task": task.id, **finding}, ensure_ascii=False) + "\n" for finding in findings)
+    lines = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
     # An escape in the JSON of an agent can produce a character that UTF-8 cannot encode.
-    (root / INBOX).write_bytes(content + lines.encode(errors="replace"))
+    (root / name).write_bytes(content + lines.encode(errors="replace"))
+
+
+def _store(task: Task, findings: list[dict[str, str]], root: Path) -> None:
+    """Append one line per finding to the inbox."""
+    _append(INBOX, [{"task": task.id, **finding} for finding in findings], root)
+
+
+def _observe(
+    task: Task, role: str, attempt: int, model: str, effort: str, records: list[dict], findings: list[dict[str, str]]
+) -> Callable[[AgentResult], None]:
+    """Return a function that keeps the metrics and denials of an agent run, and stops on the usage limit."""
+
+    def observe(result: AgentResult) -> None:
+        if result.metrics is not None:
+            records.append(
+                {
+                    "task": task.id,
+                    "role": role,
+                    "attempt": attempt,
+                    "model": agents.MODEL_IDS[model],
+                    "effort": effort,
+                    **result.metrics,
+                }
+            )
+        for denial in result.denials:
+            text = f"The agent was denied the tool {denial['tool']}: {denial['target']}"
+            _collect(findings, "orchestrator", [{"type": "process", "text": text, "path": ""}])
+        if result.limit:
+            raise UsageLimitReached(result.output)
+
+    return observe
 
 
 def _collect(findings: list[dict[str, str]], source: str, new: list[dict[str, str]]) -> None:
@@ -155,10 +211,17 @@ def _limit(lines: list[str]) -> str:
 
 
 def _implement(
-    task: Task, agent: Agent, feedback: str | None, head: str, root: Path, attempt: int
+    task: Task,
+    agent: Agent,
+    feedback: str | None,
+    head: str,
+    root: Path,
+    attempt: int,
+    observe: Callable[[AgentResult], None],
 ) -> tuple[Failure | None, str]:
     """Run the implementer once and return its answer; a failure here needs the owner."""
     result = agent(task, agents.build_prompt(task, feedback))
+    observe(result)
     if not result.completed:
         return Failure("agent", result.output, attempt), ""
     print(result.output, flush=True)
@@ -168,10 +231,10 @@ def _implement(
 
 
 def _check(
-    task: Task, run_gate: Gate, index: bytes, inbox: bytes | None, root: Path, attempt: int
+    task: Task, run_gate: Gate, baseline: tuple[bytes, bytes | None, bytes | None], root: Path, attempt: int
 ) -> Failure | None:
     """Check the allowed paths, the inbox of a triage task and then the gate."""
-    if violations := _path_violations(task, root, index, inbox):
+    if violations := _path_violations(task, root, *baseline):
         output = _limit(["Changed files outside `Allowed paths`:", *violations])
         return Failure("allowed paths", output, attempt)
     if task.triage and (entries := _inbox_entries(root)):
@@ -182,15 +245,21 @@ def _check(
 
 
 def complete(
-    task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, findings: list[dict[str, str]]
+    task: Task,
+    agent: Agent,
+    reviewer: Agent,
+    run_gate: Gate,
+    root: Path,
+    findings: list[dict[str, str]],
+    records: list[dict],
 ) -> Failure | None:
     """Repeat implementer, gate and review until all pass; return the last failure when they do not.
 
     A retry that changes nothing ends the loop: another one would fail in the same way.
-    What the agents report in any attempt is added to `findings`.
+    What the agents report in any attempt is added to `findings`, and their usage to `records`.
+    Raises `UsageLimitReached` when an agent hits the usage limit of the plan.
     """
-    index = (root / INDEX).read_bytes()
-    inbox = _read(root / INBOX)
+    baseline = ((root / INDEX).read_bytes(), _read(root / INBOX), _read(root / METRICS))
     head = _git(root, "rev-parse", "HEAD")
     feedback = None
     failure = None
@@ -209,7 +278,8 @@ def complete(
             runs += 1
             # The agent reads the effort from the task.
             current = dataclasses.replace(task, effort=effort)
-            problem, report = _implement(current, agent, feedback, head, root, attempt)
+            observe = _observe(task, "implementer", attempt, model, effort, records, findings)
+            problem, report = _implement(current, agent, feedback, head, root, attempt, observe)
             if problem:
                 return problem
             _collect(findings, "implementer", agents.parse_followups(report))
@@ -218,13 +288,15 @@ def complete(
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
             # A gate failure can be flaky, so the gate runs again even without changes.
-            failure = _check(task, run_gate, index, inbox, root, attempt)
+            failure = _check(task, run_gate, baseline, root, attempt)
             if failure and stuck:
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return failure._replace(report=report)
 
         if review_only or failure is None:
             result = reviewer(task, agents.build_review_prompt(task, full_diff(root)))
+            model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
+            _observe(task, "reviewer", attempt, model, effort, records, findings)(result)
             if not result.completed:
                 return Failure("reviewer", result.output, attempt, report)
             review = agents.parse_review(result.output)
@@ -295,10 +367,27 @@ def _print_summary(root: Path) -> None:
         print(f"{label} ({len(ids)}): {', '.join(ids) or '-'}")
 
 
-def _run_task(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> bool:
+def _pause(task: Task, root: Path) -> None:
+    """Undo an attempt that the usage limit stopped, so that the task starts again from scratch."""
+    _git(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+    _git(root, "clean", "--quiet", "-d", "--force")
+    shutil.rmtree(root / PROPOSAL, ignore_errors=True)
+    backlog.set_status(task.id, "todo", root / "backlog")
+
+
+def _run_task(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, totals: Totals) -> bool:
     backlog.set_status(task.id, "doing", root / "backlog")
     findings: list[dict[str, str]] = []
-    failure = complete(task, agent, reviewer, run_gate, root, findings)
+    records: list[dict] = []
+    try:
+        failure = complete(task, agent, reviewer, run_gate, root, findings, records)
+    except UsageLimitReached:
+        _pause(task, root)
+        raise
+    finally:
+        totals.add(records)
+    # Part of the task commit, also when the task is blocked: the owner tunes with what a failure cost.
+    _append(METRICS, records, root)
     if failure is None:
         # Stored before the commit or the approval, so that the lines are part of the task commit.
         inbox = _read(root / INBOX)
@@ -311,6 +400,8 @@ def _run_task(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: P
             _restore(root / INBOX, inbox)
     if failure:
         _block(task, failure, root)
+    else:
+        totals.tasks += 1
     return failure is None
 
 
@@ -336,7 +427,7 @@ def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], b
 
     index = (directory / backlog.INDEX_NAME).read_bytes()
     # The inbox was checked before the review; since then only the orchestrator has added to it.
-    if violations := _path_violations(task, root, index, _read(root / INBOX)):
+    if violations := _path_violations(task, root, index, _read(root / INBOX), _read(root / METRICS)):
         raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
     for target, proposal in _proposals(root).items():
         (root / target).parent.mkdir(parents=True, exist_ok=True)
@@ -351,10 +442,30 @@ def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], b
     return 0
 
 
-def run(agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, dry_run: bool, once: bool) -> int:
-    """Run ready tasks in order; stop at the first one that needs the owner and keep its changes."""
+def run(
+    agent: Agent,
+    reviewer: Agent,
+    run_gate: Gate,
+    root: Path,
+    dry_run: bool,
+    once: bool,
+    max_tasks: int | None = None,
+    max_cost: float | None = None,
+) -> int:
+    """Run ready tasks in order; stop at the first one that needs the owner and keep its changes.
+
+    Also stops after `max_tasks` committed tasks, and starts no task once the estimated spend reached `max_cost`.
+    Exit code 2: the usage limit of the plan was hit; the attempt is undone and the task is `todo` again.
+    """
     succeeded = True
+    totals = Totals()
     while succeeded:
+        if not dry_run and max_tasks is not None and totals.tasks >= max_tasks:
+            print(f"Stopping: {totals.tasks} tasks committed, the limit is {max_tasks}")
+            break
+        if not dry_run and max_cost is not None and totals.cost >= max_cost:
+            print(f"Stopping: {totals.cost:.4f} USD estimated, the limit is {max_cost:g}")
+            break
         # Checked before every task, because a task may change the backlog.
         if problems := backlog.validate(root / "backlog"):
             raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
@@ -369,10 +480,16 @@ def run(agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, dry_run: bool
         if dry_run:
             print(f"Next task: {task.id} {task.title} ({task.model})\n\n{agents.build_prompt(task)}", end="")
             return 0
-        succeeded = _run_task(task, agent, reviewer, run_gate, root)
+        try:
+            succeeded = _run_task(task, agent, reviewer, run_gate, root, totals)
+        except UsageLimitReached as limit:
+            print(f"{task.id}: plan usage limit reached, the attempt was undone and the task is todo again")
+            print(f"{limit}\n{totals.line()}")
+            return LIMIT_EXIT_CODE
         if once:
             break
     _print_summary(root)
+    print(totals.line())
     return 0 if succeeded else 1
 
 
@@ -389,11 +506,17 @@ def main(
     modes.add_argument("--dry-run", action="store_true", help="print the next task and its prompt, call no agent")
     modes.add_argument("--once", action="store_true", help="stop after one task")
     modes.add_argument("--approve", metavar="ID", help="review and apply the `.claude/` changes a task proposes")
+    parser.add_argument("--max-tasks", type=int, metavar="N", help="stop after N committed tasks")
+    parser.add_argument(
+        "--max-cost", type=float, metavar="USD", help="start no new task once the estimated spend reached USD"
+    )
     options = parser.parse_args(arguments)
     try:
         if options.approve:
             return approve(options.approve, run_gate, root, confirm)
-        return run(agent, reviewer, run_gate, root, options.dry_run, options.once)
+        return run(
+            agent, reviewer, run_gate, root, options.dry_run, options.once, options.max_tasks, options.max_cost
+        )
     except (OrchestratorError, backlog.BacklogError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

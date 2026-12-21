@@ -498,6 +498,119 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assert_blocked("inbox", 2)
 
+    def metered(self, name="src/new.txt", turns=3, cost=0.5, denials=()):
+        metrics = {
+            "is_error": False,
+            "num_turns": turns,
+            "duration_ms": 10,
+            "total_cost_usd": cost,
+            "input_tokens": 1,
+            "output_tokens": 2,
+            "cache_read_input_tokens": 3,
+            "cache_creation_input_tokens": 4,
+            "permission_denials": len(denials),
+        }
+
+        def act():
+            self.write(name, "new")
+            return AgentResult(True, NO_FINDINGS, metrics, tuple(denials))
+
+        return act
+
+    def metrics(self, revision=None):
+        if revision:
+            text = self.git("show", f"{revision}:backlog/metrics.jsonl")
+        else:
+            text = (self.root / "backlog/metrics.jsonl").read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines()]
+
+    def test_should_commit_one_metrics_line_per_agent_run(self):
+        reviewed = AgentResult(True, APPROVED, {"is_error": False, "num_turns": 2, "total_cost_usd": 0.25})
+        code, _ = self.run_main([self.metered()], [GREEN], [reviewed])
+        self.assertEqual(code, 0)
+        first, second = self.metrics("HEAD")
+        self.assertEqual(first["task"], "X-1")
+        self.assertEqual((first["role"], first["attempt"]), ("implementer", 1))
+        self.assertEqual((first["model"], first["effort"]), ("claude-haiku-5-5", "medium"))
+        self.assertEqual((first["num_turns"], first["cache_creation_input_tokens"]), (3, 4))
+        self.assertEqual((second["role"], second["model"], second["effort"]), ("reviewer", "claude-sonnet-5-5", "high"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_should_not_count_metrics_file_when_checking_paths(self):
+        self.write("backlog/metrics.jsonl", '{"task": "old"}\n')
+        self.commit()
+        code, _ = self.run_main([self.metered()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.metrics("HEAD")[0], {"task": "old"})
+
+    def test_should_restore_metrics_when_agent_changes_it(self):
+        code, _ = self.run_main([self.edit("backlog/metrics.jsonl"), self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("backlog/metrics.jsonl (already restored)", self.prompts[1])
+        self.assertFalse((self.root / "backlog/metrics.jsonl").exists())
+
+    def test_should_send_each_distinct_denial_to_inbox(self):
+        denial = {"tool": "Bash", "target": "curl x"}
+        other = {"tool": "Write", "target": ".claude/a.md"}
+        actions = [self.metered(denials=[denial, other]), self.metered("src/b.txt", denials=[denial])]
+        code, _ = self.run_main(actions, [RED, GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        entries = [entry for entry in self.inbox("HEAD") if entry["source"] == "orchestrator"]
+        self.assertEqual([entry["type"] for entry in entries], ["process", "process"])
+        self.assertEqual(entries[0]["text"], "The agent was denied the tool Bash: curl x")
+        self.assertIn("Write: .claude/a.md", entries[1]["text"])
+
+    def assert_only_index_differs(self):
+        """The test index is not formatted like the one `set_status` writes, so only its formatting may differ."""
+        self.assertIn(self.git("status", "--porcelain"), ("", " M backlog/index.json\n"))
+
+    def hit_limit(self):
+        self.write("src/partial.txt", "partial")
+        self.write("backlog/proposal/a.md", "x")
+        (self.root / "src/old.txt").write_text("changed")
+        return AgentResult(False, "You've hit your limit · resets 3pm", {"num_turns": 1, "total_cost_usd": 0.1}, (), True)
+
+    def test_should_undo_attempt_and_exit_with_2_when_usage_limit_is_hit(self):
+        code, output = self.run_main([self.hit_limit], arguments=[])
+        self.assertEqual(code, 2)
+        self.assertEqual(self.statuses(), ["todo", "todo"])
+        self.assert_only_index_differs()
+        self.assertFalse((self.root / "src/partial.txt").exists())
+        self.assertFalse((self.root / "backlog/proposal").exists())
+        self.assertFalse((self.root / "backlog/X-1.failure.md").exists())
+        self.assertIn("resets 3pm", output)
+        self.assertEqual(len(self.prompts), 1)
+
+    def test_should_pause_when_reviewer_hits_usage_limit(self):
+        limit = AgentResult(False, "You've hit your limit · resets 3pm", None, (), True)
+        code, _ = self.run_main([self.edit()], [GREEN], [limit])
+        self.assertEqual(code, 2)
+        self.assertEqual(self.statuses(), ["todo", "todo"])
+        self.assert_only_index_differs()
+
+    def test_should_stop_after_max_tasks_and_print_totals(self):
+        actions = [self.metered("src/a.txt", turns=3), self.metered("src/b.txt")]
+        code, output = self.run_main(actions, [GREEN] * 2, [APPROVED] * 2, ["--max-tasks", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertIn("Run total: 1 tasks, 3 turns, 0.5000 USD estimated", output)
+
+    def test_should_not_start_task_when_max_cost_is_reached(self):
+        actions = [self.metered("src/a.txt", cost=0.75), self.metered("src/b.txt")]
+        code, output = self.run_main(actions, [GREEN] * 2, [APPROVED] * 2, ["--max-cost", "0.5"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertIn("0.7500 USD estimated, the limit is 0.5", output)
+        self.assertIn("Run total: 1 tasks, 3 turns, 0.7500 USD estimated", output)
+
+    def test_should_run_all_tasks_when_caps_are_not_reached(self):
+        actions = [self.metered("src/a.txt"), self.metered("src/b.txt")]
+        args = ["--max-tasks", "5", "--max-cost", "10"]
+        code, output = self.run_main(actions, [GREEN] * 2, [APPROVED] * 2, args)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "done"])
+        self.assertIn("Run total: 2 tasks, 6 turns, 1.0000 USD estimated", output)
+
     def test_should_run_change_task_in_changes_folder(self):
         self.write("backlog/changes/C-001.md", TASK.format(id="C-001"))
         entry = {"id": "C-001", "file": "changes/C-001.md", "status": "todo", "depends_on": []}
