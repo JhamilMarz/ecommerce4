@@ -14,6 +14,7 @@ If a module already exists, copy its project files and registration. If a step n
 3. Create `src/Modules/<M>/Platform.Modules.<M>/Platform.Modules.<M>.csproj`, with references to its own `.Contracts` and the building blocks it uses. Reference other modules only through their `.Contracts`.
     - Shared properties come from `Directory.Build.props`, package versions from `Directory.Packages.props`. Do not repeat them.
     - Add `<InternalsVisibleTo Include="Platform.Modules.<M>.Tests" />` in an `ItemGroup`, so tests can reach internal types.
+    - Add `<InternalsVisibleTo Include="Platform.Host" />` too: the code `Mediator` generates in the host names the internal handlers ([ADR-0004](../../../docs/adr/0004-cqrs-mediator-result.md)).
 4. Add `<M>Module.cs` at the project root, in namespace `Platform.Modules.<M>`. It implements `IModule` (`Platform.Web.Modules`) and is the module's only public type; its responsibilities are in "Module anatomy". Create the other folders only when they get a file.
 5. Schema: the module owns one schema in the platform database, named after the module in snake_case. Set it as the default schema of the module's DbContext. Create the first migration with the `add-migration` skill once there is an entity.
 6. Write `src/Modules/<M>/Platform.Modules.<M>/CLAUDE.md`, at most 40 lines. Link to docs; do not copy rules from them. Include:
