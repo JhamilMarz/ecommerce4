@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Platform.Web.Logging;
 
 namespace Platform.Auth;
 
@@ -29,6 +30,7 @@ public static class PlatformAuthExtensions
 
         services.AddHttpContextAccessor();
         services.TryAddScoped<ICurrentUser, CurrentUser>();
+        services.TryAddSingleton<IRequestIdentitySource, CurrentUserIdentitySource>();
 
         services.AddSingleton<IConfigureOptions<JwtBearerOptions>, JwtBearerOptionsSetup>();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
@@ -48,6 +50,7 @@ public static class PlatformAuthExtensions
         ArgumentNullException.ThrowIfNull(app);
 
         app.UseAuthentication();
+        app.UseRequestIdentityScope();
         app.UseAuthorization();
         return app;
     }

@@ -26,6 +26,7 @@ Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw 
 - Anonymous: `IsAuthenticated == false`, `UserId == Guid.Empty`, no tenant, no roles, null strings.
 - No tenant (null): zero or several organizations, malformed JSON, key outside `[a-z0-9_]{3,30}`, missing/invalid id. Logged once per request at `Warning` with the user id only (not for platform admins, who have no tenant by design).
 - `IsPlatformAdmin` only from `realm_access.roles` containing `platform-admin`; `roles` never grants it.
+- Log scope and error log: `UsePlatformAuth` adds `TenantId`/`UserId` (ids only) to the log scope after authentication; unhandled exceptions store them as `tenant_id`/`user_id`. Anonymous: neither; no tenant: only `UserId`. Implemented through the internal `IRequestIdentitySource` of `Platform.Web`.
 - A token whose `sub` is not a Guid is rejected: 401 `GENERAL.UNAUTHORIZED`.
 
 ## Not here

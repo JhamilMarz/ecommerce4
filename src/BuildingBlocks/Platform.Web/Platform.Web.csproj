@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Platform.Web.Tests" />
+    <InternalsVisibleTo Include="Platform.Auth" />
   </ItemGroup>
 
   <ItemGroup>

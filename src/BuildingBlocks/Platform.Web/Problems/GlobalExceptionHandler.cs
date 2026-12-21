@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Platform.SharedKernel.Results;
 using Platform.Web.ErrorLog;
+using Platform.Web.Logging;
 
 namespace Platform.Web.Problems;
 
@@ -44,8 +46,11 @@ internal sealed partial class GlobalExceptionHandler(
                 traceId);
 
             // The error log is access-controlled support data (see docs/errors.md), so it keeps the path.
+            var identity = httpContext.RequestServices.GetService<IRequestIdentitySource>()?.Get(httpContext) ?? default;
             errorLog.Record(new UnexpectedError(GeneralErrorCodes.Unexpected, exception)
             {
+                TenantId = identity.TenantId,
+                UserId = identity.UserId,
                 TraceId = traceId as string,
                 Method = httpContext.Request.Method,
                 Path = (httpContext.Request.PathBase + httpContext.Request.Path).Value,

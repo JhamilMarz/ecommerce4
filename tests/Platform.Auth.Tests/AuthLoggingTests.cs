@@ -34,7 +34,9 @@ public sealed class AuthLoggingTests : IDisposable
 
         var logged = logs.Text;
         Assert.NotEmpty(logged);
-        string[] secrets = [userId.ToString(), tenantId.ToString(), roleId.ToString(), "acme-tenant"];
+
+        // User and tenant ids are allowed in log scopes (E03-T004); nothing else from the claims is.
+        string[] secrets = [roleId.ToString(), "acme-tenant"];
         foreach (var secret in secrets.Concat(tokens.SelectMany(t => t.Split('.'))))
         {
             Assert.DoesNotContain(secret, logged, StringComparison.Ordinal);
