@@ -14,6 +14,8 @@ from pathlib import Path
 
 BACKLOG = Path(__file__).resolve().parent.parent / "backlog"
 INDEX_NAME = "index.json"
+INBOX_NAME = "inbox.jsonl"  # Findings of the agents that no triage task has handled yet.
+CHANGES_EPIC = "changes"  # Change tasks are not an epic, so they need no triage task.
 STATUSES = ("todo", "doing", "approval", "done", "blocked")
 MODELS = ("opus", "sonnet", "haiku")
 REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
@@ -36,6 +38,7 @@ class Task:
     allowed_paths: list[str]
     verification: str
     path: Path
+    triage: bool = False  # The task that empties the inbox of an epic.
 
 
 def _parse_front_matter(lines: list[str]) -> Fields:
@@ -93,6 +96,8 @@ def _task_problems(fields: Fields, sections: dict[str, str]) -> list[str]:
             problems.append(f"field '{name}' must be a {'list' if expected is list else 'scalar'}")
     if fields.get("model") and fields["model"] not in MODELS:
         problems.append(f"unknown model '{fields['model']}'")
+    if "triage" in fields and fields["triage"] not in ("true", "false"):
+        problems.append("field 'triage' must be true or false")
     problems += [f"missing section '{name}'" for name in REQUIRED_SECTIONS if not sections.get(name)]
     if sections.get("Allowed paths") and not _allowed_patterns(sections["Allowed paths"]):
         problems.append("section 'Allowed paths' has no '- <path>' lines")
@@ -123,6 +128,7 @@ def load_task(path: Path) -> Task:
         allowed_paths=_allowed_patterns(sections["Allowed paths"]),
         verification=sections["Verification"],
         path=path,
+        triage=fields.get("triage") == "true",
     )
 
 
@@ -190,6 +196,8 @@ def validate(backlog: Path = BACKLOG) -> list[str]:
     problems: list[str] = []
     ids = {entry["id"] for entry in entries}
     seen: set[str] = set()
+    waiting: set[str] = set()  # Epics with a `todo` task.
+    triaged: set[str] = set()  # Epics with a triage task.
     for entry in entries:
         task_id = entry["id"]
         found: list[str] = []
@@ -205,12 +213,23 @@ def validate(backlog: Path = BACKLOG) -> list[str]:
             found.append(str(error))
         else:
             found += _task_problems(fields, sections)
+            epic = fields.get("epic")
+            if isinstance(epic, str) and epic:
+                if entry["status"] == "todo":
+                    waiting.add(epic)
+                if fields.get("triage") == "true":
+                    triaged.add(epic)
             found += [
                 f"{name} differs: index {entry[name]!r}, file {fields[name]!r}"
                 for name in ("id", "depends_on")
                 if name in fields and fields[name] != entry[name]
             ]
         problems += [f"{task_id}: {problem}" for problem in found]
+
+    problems += [
+        f"epic {epic}: has todo tasks but no task with 'triage: true'"
+        for epic in sorted(waiting - triaged - {CHANGES_EPIC})
+    ]
 
     try:
         graphlib.TopologicalSorter({entry["id"]: entry["depends_on"] for entry in entries}).prepare()

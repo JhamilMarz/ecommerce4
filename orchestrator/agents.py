@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import tempfile
@@ -17,6 +18,10 @@ REVIEWER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "reviewer.md"
 TIMEOUT_SECONDS = 45 * 60
 STOP_SECONDS = 10
 MAX_FAILURE_LINES = 20
+
+FOLLOWUP_TYPES = ("defect", "convention", "deferred", "doc-drift", "process")
+FOLLOWUPS_BLOCK = re.compile(r"^[ \t]*```[ \t]*followups[ \t\r]*\n(.*?)^[ \t]*```[ \t\r]*$", re.MULTILINE | re.DOTALL)
+MAX_UNPARSED_LINES = 40
 
 IMPLEMENTER_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "Skill")
 # Edit and Write are not listed: `acceptEdits` allows them, but only inside the repository.
@@ -55,6 +60,11 @@ class AgentResult(NamedTuple):
 class Review(NamedTuple):
     approved: bool
     reasons: list[str]
+    notes: list[str]  # Findings that do not justify a rejection.
+
+
+def _is_texts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def _read_rules(path: Path) -> str:
@@ -93,15 +103,38 @@ def parse_review(output: str) -> Review | None:
         except (ValueError, RecursionError):
             start = text.find("{", start + 1)
             continue
-        approved, reasons = answer.get("approved"), answer.get("reasons")
-        if (
-            isinstance(approved, bool)
-            and isinstance(reasons, list)
-            and all(isinstance(reason, str) for reason in reasons)
-        ):
-            return Review(approved, reasons)
+        approved, reasons, notes = answer.get("approved"), answer.get("reasons"), answer.get("notes", [])
+        if isinstance(approved, bool) and _is_texts(reasons) and _is_texts(notes):
+            return Review(approved, reasons, notes)
         return None
     return None
+
+
+def _is_followup(entry: object) -> bool:
+    return (
+        isinstance(entry, dict)
+        and entry.get("type") in FOLLOWUP_TYPES
+        and isinstance(entry.get("text"), str)
+        and isinstance(entry.get("path"), str | None)
+    )
+
+
+def parse_followups(output: str) -> list[dict[str, str]]:
+    """Read the last `followups` block of an answer.
+
+    Without a valid block, return one `unparsed` entry with the end of the answer, so that nothing is lost.
+    """
+    if blocks := FOLLOWUPS_BLOCK.findall(output):
+        try:
+            entries = json.loads(blocks[-1])
+        except (ValueError, RecursionError):
+            entries = None
+        if isinstance(entries, list) and all(_is_followup(entry) for entry in entries):
+            return [
+                {"type": entry["type"], "text": entry["text"], "path": entry.get("path") or ""} for entry in entries
+            ]
+    tail = "\n".join(output.splitlines()[-MAX_UNPARSED_LINES:])
+    return [{"type": "unparsed", "text": tail, "path": ""}]
 
 
 def _base_command(model: str, permission_mode: str, tools: tuple[str, ...]) -> list[str]:

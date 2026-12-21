@@ -16,7 +16,7 @@ from gate import GateResult
 TASK = """---
 id: {id}
 title: Title of {id}
-epic: X
+epic: changes
 model: haiku
 commit: feat(x)
 depends_on: []
@@ -39,6 +39,9 @@ GREEN = GateResult(True, None, "")
 RED = GateResult(False, "tests", "Failed T.Should_Work")
 APPROVED = '{"approved": true, "reasons": []}'
 REJECTED = '{"approved": false, "reasons": ["src/new.txt: wrong text", "no test"]}'
+NOTED = '{"approved": true, "reasons": [], "notes": ["stale comment"]}'
+NO_FINDINGS = "agent result\n```followups\n[]\n```"
+FOUND = 'done\n```followups\n[{"type": "defect", "text": "broken", "path": "a.py"}]\n```'
 
 
 class RunTests(unittest.TestCase):
@@ -79,7 +82,7 @@ class RunTests(unittest.TestCase):
 
         def agent(_, prompt):
             self.prompts.append(prompt)
-            return next(actions)() or AgentResult(True, "agent result")
+            return next(actions)() or AgentResult(True, NO_FINDINGS)
 
         def run_gate():
             self.gate_runs += 1
@@ -381,6 +384,114 @@ class RunTests(unittest.TestCase):
         code, _ = self.run_main(self.edits("backlog/proposal/settings.json"))
         self.assertEqual(code, 1)
         self.assert_blocked("allowed paths", 3)
+
+    def answer(self, text, name="src/new.txt"):
+        def act():
+            self.write(name, "new")
+            return AgentResult(True, text)
+
+        return act
+
+    def inbox(self, revision=None):
+        if revision:
+            text = self.git("show", f"{revision}:backlog/inbox.jsonl")
+        else:
+            text = (self.root / "backlog/inbox.jsonl").read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines()]
+
+    def finding(self, source="implementer", kind="defect", text="broken", path="a.py"):
+        return {"task": "X-1", "source": source, "type": kind, "text": text, "path": path}
+
+    def test_should_commit_findings_when_task_succeeds(self):
+        code, _ = self.run_main([self.answer(FOUND)], [GREEN], [NOTED])
+        self.assertEqual(code, 0)
+        note = self.finding("reviewer", "review-note", "stale comment", "")
+        self.assertEqual(self.inbox("HEAD"), [self.finding(), note])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_should_keep_findings_of_every_attempt_once(self):
+        rejected = '{"approved": false, "reasons": ["no"], "notes": ["stale comment"]}'
+        actions = [self.answer(FOUND), self.answer(FOUND, "src/other.txt")]
+        code, _ = self.run_main(actions, [GREEN] * 2, [rejected, NOTED])
+        self.assertEqual(code, 0)
+        self.assertEqual([entry["source"] for entry in self.inbox("HEAD")], ["implementer", "reviewer"])
+
+    def test_should_store_unparsed_answer_when_block_is_missing(self):
+        code, _ = self.run_main([self.answer("I could not run a command")], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.inbox("HEAD"), [self.finding(kind="unparsed", text="I could not run a command", path="")])
+
+    def test_should_store_nothing_when_task_is_blocked(self):
+        code, _ = self.run_main([self.answer(FOUND)] * 2, [RED] * 2)
+        self.assertEqual(code, 1)
+        self.assertFalse((self.root / "backlog/inbox.jsonl").exists())
+
+    def test_should_store_nothing_when_commit_fails(self):
+        hook = self.root / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        code, _ = self.run_main([self.answer(FOUND)], [GREEN], [APPROVED])
+        self.assertEqual(code, 1)
+        self.assertFalse((self.root / "backlog/inbox.jsonl").exists())
+
+    def test_should_commit_findings_when_owner_approves(self):
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("- src/**", "- .claude/**"))
+        self.commit()
+        act = self.answer(FOUND, "backlog/proposal/a.md")
+        self.run_main([act], [GREEN], [APPROVED])
+        self.assertEqual(self.statuses(), ["approval", "todo"])
+        code, _ = self.run_main(gates=[GREEN], arguments=["--approve", "X-1"], confirm=lambda _: True)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.inbox("HEAD"), [self.finding()])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_should_restore_inbox_when_agent_changes_it(self):
+        self.write("backlog/inbox.jsonl", '{"task": "old"}\n')
+        self.commit()
+        delete = (self.root / "backlog/inbox.jsonl").unlink
+        code, _ = self.run_main([self.edit("backlog/inbox.jsonl"), delete, self.answer(FOUND)], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("backlog/inbox.jsonl (already restored)", self.prompts[1])
+        self.assertIn("backlog/inbox.jsonl (already restored)", self.prompts[2])
+        self.assertEqual(self.inbox("HEAD"), [{"task": "old"}, self.finding()])
+
+    def test_should_remove_inbox_when_agent_creates_it(self):
+        code, _ = self.run_main([self.edit("backlog/inbox.jsonl"), self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("backlog/inbox.jsonl (already restored)", self.prompts[1])
+        self.assertFalse((self.root / "backlog/inbox.jsonl").exists())
+
+    def add_triage_task(self):
+        task = TASK.format(id="X-1").replace("depends_on: []", "triage: true\ndepends_on: []")
+        self.write("backlog/X-1.md", task.replace("- src/**", "- src/**\n- backlog/inbox.jsonl"))
+        self.write("backlog/inbox.jsonl", '{"task": "old"}\n')
+        self.commit()
+
+    def test_should_fail_triage_while_inbox_has_entries(self):
+        self.add_triage_task()
+        empty = self.edit("backlog/inbox.jsonl", "")
+        code, _ = self.run_main([self.edit(), empty], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.gate_runs, 1)
+        self.assertIn("Step: inbox", self.prompts[1])
+        self.assertIn('{"task": "old"}', self.prompts[1])
+        self.assertEqual(self.inbox("HEAD"), [])
+
+    def test_should_block_triage_when_inbox_is_not_emptied(self):
+        self.add_triage_task()
+        code, _ = self.run_main([self.edit()] * 2)
+        self.assertEqual(code, 1)
+        self.assert_blocked("inbox", 2)
+
+    def test_should_run_change_task_in_changes_folder(self):
+        self.write("backlog/changes/C-001.md", TASK.format(id="C-001"))
+        entry = {"id": "C-001", "file": "changes/C-001.md", "status": "todo", "depends_on": []}
+        self.write("backlog/index.json", json.dumps({"tasks": [entry]}))
+        self.commit()
+        code, _ = self.run_main([self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done"])
 
 
 if __name__ == "__main__":

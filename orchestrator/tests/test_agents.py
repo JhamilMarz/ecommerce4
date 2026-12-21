@@ -70,7 +70,11 @@ class ParseReviewTests(unittest.TestCase):
         answer = '{"approved": false, "reasons": ["use {} here"]}'
         for output in (answer, f"```json\n{answer}\n```", f"The set {{a}} is wrong.\n\n{answer}\n"):
             with self.subTest(output):
-                self.assertEqual(agents.parse_review(output), (False, ["use {} here"]))
+                self.assertEqual(agents.parse_review(output), (False, ["use {} here"], []))
+
+    def test_should_read_notes_when_answer_has_them(self):
+        answer = '{"approved": true, "reasons": [], "notes": ["docs are stale"]}'
+        self.assertEqual(agents.parse_review(answer), (True, [], ["docs are stale"]))
 
     def test_should_return_none_when_answer_is_not_a_review(self):
         outputs = (
@@ -81,6 +85,8 @@ class ParseReviewTests(unittest.TestCase):
             '{"approved": "true", "reasons": []}',
             '{"approved": true, "reasons": "none"}',
             '{"approved": true, "reasons": [1]}',
+            '{"approved": true, "reasons": [], "notes": "none"}',
+            '{"approved": true, "reasons": [], "notes": [1]}',
             '[{"approved": true, "reasons": []}]',
             '{"review": {"approved": true, "reasons": []}}',
             '{"approved": true, "reasons": []} but the tests are missing',
@@ -88,6 +94,35 @@ class ParseReviewTests(unittest.TestCase):
         for output in outputs:
             with self.subTest(output):
                 self.assertIsNone(agents.parse_review(output))
+
+
+class ParseFollowupsTests(unittest.TestCase):
+    def block(self, content):
+        return f"```followups\n{content}\n```"
+
+    def test_should_read_last_block_when_answer_has_several(self):
+        entry = '[{"type": "defect", "text": "use ``` here", "path": "a.py"}, {"type": "process", "text": "denied"}]'
+        answer = f"Done.\n\n{self.block('[]')}\n\n{self.block(entry)}\n"
+        self.assertEqual(
+            agents.parse_followups(answer),
+            [
+                {"type": "defect", "text": "use ``` here", "path": "a.py"},
+                {"type": "process", "text": "denied", "path": ""},
+            ],
+        )
+
+    def test_should_return_nothing_when_list_is_empty(self):
+        self.assertEqual(agents.parse_followups(f"Done.\n{self.block('[]')}"), [])
+
+    def test_should_keep_end_of_answer_when_block_is_missing_or_invalid(self):
+        lines = "\n".join(f"line {number}" for number in range(100))
+        blocks = ("", "[", "{}", '["text"]', '[{"type": "other", "text": "a"}]', '[{"type": "defect"}]')
+        for content in blocks:
+            answer = f"{lines}\n{self.block(content)}" if content else lines
+            with self.subTest(content):
+                [entry] = agents.parse_followups(answer)
+                self.assertEqual((entry["type"], entry["path"]), ("unparsed", ""))
+                self.assertEqual(entry["text"], "\n".join(answer.splitlines()[-40:]))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import backlog
 TASK = """---
 id: {id}
 title: Task: {id}
-epic: E01
+epic: changes
 model: {model}   # a comment
 commit: feat(x)
 depends_on: [{depends_on}]
@@ -197,6 +197,39 @@ class ValidateTests(BacklogTests):
             "T1: id differs: index 'T1', file 'T2'",
             "T1: depends_on differs: index ['T0'], file []",
         )
+
+    def set_epic(self, task_id, epic, extra=""):
+        self.replace_in_file(task_id, "epic: changes\n", f"epic: {epic}\n{extra}")
+
+    def test_epic_with_todo_task_needs_triage_task(self):
+        self.add("T1", "done")
+        self.add("T2")
+        self.set_epic("T1", "E01")
+        self.set_epic("T2", "E01")
+        self.assert_problems("epic E01: has todo tasks but no task with 'triage: true'")
+        self.replace_in_file("T1", "epic: E01\n", "epic: E01\ntriage: true\n")
+        self.assert_problems()
+        self.assertTrue(backlog.load_task(self.root / "T1.md").triage)
+        self.assertFalse(backlog.load_task(self.root / "T2.md").triage)
+
+    def test_epic_without_todo_task_needs_no_triage_task(self):
+        self.add("T1", "done")
+        self.set_epic("T1", "E01")
+        self.assert_problems()
+
+    def test_invalid_triage_value(self):
+        self.add("T1")
+        self.set_epic("T1", "changes", "triage: yes\n")
+        self.assert_problems("T1: field 'triage' must be true or false")
+
+    def test_task_under_changes_folder_loads(self):
+        (self.root / "changes").mkdir()
+        text = TASK.format(id="C-001", model="sonnet", depends_on="")
+        (self.root / "changes/C-001-x.md").write_text(text, encoding="utf-8")
+        self.entries.append({"id": "C-001", "file": "changes/C-001-x.md", "status": "todo", "depends_on": []})
+        self.write_index()
+        self.assert_problems()
+        self.assertEqual(backlog.next_task(self.root).id, "C-001")
 
     def test_command_exit_code(self):
         self.add("T1")

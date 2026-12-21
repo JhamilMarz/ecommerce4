@@ -6,12 +6,12 @@ description: Write a backlog task file and register it in backlog/index.json. Us
 
 Format, field meanings and task size: [agent-workflow.md](../../../docs/agent-workflow.md) ("Task file"). `orchestrator/backlog.py` is the parser.
 
-If you are implementing a backlog task, do not use this skill: the implementer never changes the index. Propose the new task in your result instead.
+If you are implementing a backlog task, do not use this skill, and report the new task in your `followups` block instead. Exception: a triage task (`triage: true`) may create change tasks and register them in `backlog/index.json`.
 
 1. Read the epic in [roadmap.md](../../../docs/roadmap.md) and its entries in `backlog/index.json`. If the task changes an architecture decision, write or update the ADR first.
 2. Choose the id and file:
    - Epic task: next free `E<nn>-T<nnn>`, in `backlog/<id>-<kebab-title>.md`.
-   - Change: next free `C-<nnn>`, in `backlog/changes/<id>-<kebab-title>.md`.
+   - Change: next free `C-<nnn>`, in `backlog/changes/<id>-<kebab-title>.md`, with `epic: changes`.
 3. Check the size limit in the doc. If the work is larger, split it into vertical slices and repeat these steps for each one.
 4. Write the front matter with every field of the format. `depends_on` is always a list on one line; use `[]` when empty.
 5. Write all six sections; the validator rejects a missing or empty one.
@@ -26,3 +26,11 @@ If you are implementing a backlog task, do not use this skill: the implementer n
    ```
    python3 orchestrator/backlog.py validate
    ```
+
+## Triage task of an epic
+Every epic with `todo` tasks has one, usually its closure task. See "Inbox and triage" in the doc.
+- Front matter: `triage: true`.
+- Context: `backlog/inbox.jsonl`.
+- Allowed paths: `backlog/inbox.jsonl`, `backlog/changes/**`, `backlog/index.json`.
+- `depends_on`: every other task of the epic.
+- Acceptance: the inbox is empty; each entry became a change task or was discarded, with the reason in the result.

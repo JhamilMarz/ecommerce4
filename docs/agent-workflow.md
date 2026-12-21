@@ -8,7 +8,7 @@ How the system is built with agents. Decision: [ADR-0012](adr/0012-context-engin
 | 0 Discovery | questions to the owner | `docs/*`, ADRs, `CLAUDE.md` (done) |
 | 1 Decomposition | docs + roadmap epics | `backlog/index.json` + one file per task |
 | 2 Execution | backlog | one commit per task on `main` |
-| Change mode | bug / small improvement | `backlog/changes/C-xxx.md` → straight to phase 2. If it changes architecture, write/update an ADR first. |
+| Change mode | bug / small improvement / triaged finding | `backlog/changes/C-<nnn>-*.md` → straight to phase 2. If it changes architecture, write/update an ADR first. |
 
 ## Context levels
 | Level | File | Loaded | Max size |
@@ -24,7 +24,7 @@ How the system is built with agents. Decision: [ADR-0012](adr/0012-context-engin
 2. Copy the golden slice named in the module `CLAUDE.md`.
 3. Touch only paths listed in `Allowed paths`. Never modify building blocks from a module task.
 4. Do not write status or history into docs; state lives in `backlog/index.json` and git.
-5. If a new reusable convention appears, propose it in the task result; a human or a change task updates docs.
+5. Report every finding (defect, new convention, deferred work, doc drift, process problem) in the `followups` block of the task result; triage turns it into a change task or discards it.
 
 ## Task file (`backlog/E04-T002-create-tenant.md`)
 ```markdown
@@ -54,6 +54,28 @@ dotnet test tests/Platform.Modules.Tenants.Tests --filter "FullyQualifiedName~Cr
 ```
 Task size: one commit, roughly ≤ 300 changed lines, verifiable by tests. Prefer vertical slices.
 
+Change tasks use the same format with `epic: changes`, live in `backlog/changes/`, are listed in the index as `changes/C-<nnn>-*.md` and run like any other task.
+
+## Inbox and triage
+`backlog/inbox.jsonl` keeps what agents find while they work. When a task passes review, the orchestrator appends one line per finding and commits it with the task; a blocked task stores nothing.
+```json
+{"task": "E03-T001", "source": "implementer", "type": "defect", "text": "what and where", "path": "src/x.cs"}
+```
+| `source` | `type` | From |
+|---|---|---|
+| `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`) |
+| `implementer` | `unparsed` | last 40 lines of an answer without a valid block |
+| `reviewer` | `review-note` | `notes` of the review JSON |
+
+`path` is `""` when the finding has no file.
+
+Every epic with a `todo` task needs one triage task (the validator checks it; epic `changes` is exempt):
+- front matter `triage: true`; depends on every other task of the epic
+- Context: `backlog/inbox.jsonl`
+- Allowed paths: `backlog/inbox.jsonl`, `backlog/changes/**`, `backlog/index.json`
+
+It empties the inbox: each entry becomes a change task (`new-task` skill) or is discarded, with the reason in the result. The attempt fails while entries remain.
+
 ## `backlog/index.json`
 ```json
 { "tasks": [ { "id": "E04-T002", "file": "E04-T002-create-tenant.md", "status": "todo", "depends_on": ["E03-T005"] } ] }
@@ -66,11 +88,14 @@ loop: pick first `todo` task whose depends_on are all `done`
   status = doing
   implementer: new `claude -p` process (fresh context), model from task,
                prompt = task file + agent rules, limited --allowedTools
+  paths: changes only in Allowed paths (index.json and inbox.jsonl included), else fail
+  triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
   gate: build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
      fail → feed back only the relevant error lines (trimmed), retry ≤ 2
      retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
   reviewer: new process, diff vs acceptance criteria + allowed paths + ADRs → approve / reject with reasons (counts as a retry)
+  inbox: append followups and review notes to backlog/inbox.jsonl (part of the task commit)
   task proposes `.claude/` changes → status = approval, STOP and notify owner
   commit "<type>(<module>): <title> [<id>]", status = done
 ```

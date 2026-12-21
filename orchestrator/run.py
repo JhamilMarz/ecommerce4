@@ -4,6 +4,7 @@ Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID]
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -27,6 +28,10 @@ MAX_ATTEMPTS = 3  # The first attempt and at most 2 retries.
 # and the owner applies it with `--approve`.
 PROTECTED = ".claude/"
 PROPOSAL = "backlog/proposal/"
+
+# Files the orchestrator writes: an agent may change them only when `Allowed paths` list them.
+INDEX = f"backlog/{backlog.INDEX_NAME}"
+INBOX = f"backlog/{backlog.INBOX_NAME}"
 
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
@@ -90,19 +95,56 @@ def _read(path: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
-def _path_violations(task: Task, root: Path, index: bytes) -> list[str]:
-    """Return changed files outside `Allowed paths`; undo changes to the index, which holds the task status."""
-    index_name = f"backlog/{backlog.INDEX_NAME}"
+def _restore(path: Path, content: bytes | None) -> None:
+    """Give a file its earlier content; None means that it did not exist."""
+    if content is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(content)
+
+
+def _path_violations(task: Task, root: Path, index: bytes, inbox: bytes | None) -> list[str]:
+    """Return changed files outside `Allowed paths`; undo changes to the index and the inbox.
+
+    These two are compared with the given content, not with HEAD, so what the orchestrator wrote does not count.
+    """
+    expected = {INDEX: index, INBOX: inbox}
     targets = {str(proposal.relative_to(root)): target for target, proposal in _proposals(root).items()}
     violations = [
         path
         for path in changed_files(root)
-        if path != index_name and not backlog.is_allowed(targets.get(path, path), task.allowed_paths)
+        if path not in expected and not backlog.is_allowed(targets.get(path, path), task.allowed_paths)
     ]
-    if _read(root / index_name) != index and not backlog.is_allowed(index_name, task.allowed_paths):
-        (root / index_name).write_bytes(index)
-        violations.append(f"{index_name} (already restored)")
+    for name, content in expected.items():
+        if _read(root / name) != content and not backlog.is_allowed(name, task.allowed_paths):
+            _restore(root / name, content)
+            violations.append(f"{name} (already restored)")
     return violations
+
+
+def _inbox_entries(root: Path) -> list[str]:
+    content = _read(root / INBOX) or b""
+    return [line for line in content.decode(errors="replace").splitlines() if line.strip()]
+
+
+def _store(task: Task, findings: list[dict[str, str]], root: Path) -> None:
+    """Append one line per finding to the inbox."""
+    if not findings:
+        return
+    content = _read(root / INBOX) or b""
+    if content and not content.endswith(b"\n"):
+        content += b"\n"
+    lines = "".join(json.dumps({"task": task.id, **finding}, ensure_ascii=False) + "\n" for finding in findings)
+    # An escape in the JSON of an agent can produce a character that UTF-8 cannot encode.
+    (root / INBOX).write_bytes(content + lines.encode(errors="replace"))
+
+
+def _collect(findings: list[dict[str, str]], source: str, new: list[dict[str, str]]) -> None:
+    """Add the findings that an earlier attempt did not report."""
+    for finding in new:
+        entry = {"source": source, **finding}
+        if entry not in findings:
+            findings.append(entry)
 
 
 def _limit(lines: list[str]) -> str:
@@ -124,21 +166,30 @@ def _implement(
     return None, result.output
 
 
-def _check(task: Task, run_gate: Gate, index: bytes, root: Path, attempt: int) -> Failure | None:
-    """Check the allowed paths and then the gate."""
-    if violations := _path_violations(task, root, index):
+def _check(
+    task: Task, run_gate: Gate, index: bytes, inbox: bytes | None, root: Path, attempt: int
+) -> Failure | None:
+    """Check the allowed paths, the inbox of a triage task and then the gate."""
+    if violations := _path_violations(task, root, index, inbox):
         output = _limit(["Changed files outside `Allowed paths`:", *violations])
         return Failure("allowed paths", output, attempt)
+    if task.triage and (entries := _inbox_entries(root)):
+        header = f"{INBOX} still has {len(entries)} entries; turn each into a change task or discard it with a reason:"
+        return Failure("inbox", _limit([header, *entries]), attempt)
     result = run_gate()
     return None if result.passed else Failure(f"gate: {result.step}", result.output, attempt)
 
 
-def complete(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> Failure | None:
+def complete(
+    task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, findings: list[dict[str, str]]
+) -> Failure | None:
     """Repeat implementer, gate and review until all pass; return the last failure when they do not.
 
     A retry that changes nothing ends the loop: another one would fail in the same way.
+    What the agents report in any attempt is added to `findings`.
     """
-    index = (root / "backlog" / backlog.INDEX_NAME).read_bytes()
+    index = (root / INDEX).read_bytes()
+    inbox = _read(root / INBOX)
     head = _git(root, "rev-parse", "HEAD")
     feedback = None
     failure = None
@@ -151,12 +202,13 @@ def complete(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
             problem, report = _implement(task, agent, feedback, head, root, attempt)
             if problem:
                 return problem
+            _collect(findings, "implementer", agents.parse_followups(report))
             stuck = previous is not None and full_diff(root) == before
             if stuck and previous.step == "review":
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
             # A gate failure can be flaky, so the gate runs again even without changes.
-            failure = _check(task, run_gate, index, root, attempt)
+            failure = _check(task, run_gate, index, inbox, root, attempt)
             if failure and stuck:
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return failure._replace(report=report)
@@ -166,6 +218,9 @@ def complete(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
             if not result.completed:
                 return Failure("reviewer", result.output, attempt, report)
             review = agents.parse_review(result.output)
+            if review:
+                notes = [{"type": "review-note", "text": note, "path": ""} for note in review.notes]
+                _collect(findings, "reviewer", notes)
             if review and review.approved:
                 print(f"{task.id}: approved", flush=True)
                 return None
@@ -232,12 +287,18 @@ def _print_summary(root: Path) -> None:
 
 def _run_task(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> bool:
     backlog.set_status(task.id, "doing", root / "backlog")
-    failure = complete(task, agent, reviewer, run_gate, root)
-    if failure is None and _proposals(root):
-        backlog.set_status(task.id, "approval", root / "backlog")
-        print(f"{task.id}: needs your approval, run: python3 orchestrator/run.py --approve {task.id}")
-        return False
-    failure = failure or _commit(task, root)
+    findings: list[dict[str, str]] = []
+    failure = complete(task, agent, reviewer, run_gate, root, findings)
+    if failure is None:
+        # Stored before the commit or the approval, so that the lines are part of the task commit.
+        inbox = _read(root / INBOX)
+        _store(task, findings, root)
+        if _proposals(root):
+            backlog.set_status(task.id, "approval", root / "backlog")
+            print(f"{task.id}: needs your approval, run: python3 orchestrator/run.py --approve {task.id}")
+            return False
+        if failure := _commit(task, root):
+            _restore(root / INBOX, inbox)
     if failure:
         _block(task, failure, root)
     return failure is None
@@ -264,7 +325,8 @@ def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], b
         return 1
 
     index = (directory / backlog.INDEX_NAME).read_bytes()
-    if violations := _path_violations(task, root, index):
+    # The inbox was checked before the review; since then only the orchestrator has added to it.
+    if violations := _path_violations(task, root, index, _read(root / INBOX)):
         raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
     for target, proposal in _proposals(root).items():
         (root / target).parent.mkdir(parents=True, exist_ok=True)
