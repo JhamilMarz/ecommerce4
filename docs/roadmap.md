@@ -1,14 +1,14 @@
 # Roadmap
 
 ## Current state
-- **Phase:** 0 (discovery) done → next: Phase 1 (decomposition into backlog).
+- **Phase:** 0 (discovery) done. Phases 1 and 2 run epic by epic. Epic and task status: `backlog/index.json`.
 - **Repository stage:** **A** — monorepo with ProjectReference (ADR-0009).
 
 ## Milestones (draft epics, refined in Phase 1)
 | Epic | Content |
 |---|---|
 | E01 Skeleton & tooling | `Platform.slnx`, build props, analyzers, CI (GitHub Actions), docker compose dev, gate script, architecture tests, orchestrator v1 |
-| E02 Web foundation | SharedKernel (Result, Error, Money, TimeProvider), Problem Details, error_log writer, logging, health |
+| E02 Web foundation | SharedKernel (Result, Error, Money), TimeProvider, Problem Details, error_log writer, logging, health, module registration (`IModule`, `AddModules`/`MapModules`), Mediator behaviors (validation, failure logging) |
 | E03 Auth & multi-tenancy | JWT validation, current user/tenant, RequirePermission, permission cache, search_path interceptor, tenant migration runner, fake JWT for tests |
 | E04 Tenants | lifecycle, settings, Keycloak organization provisioning — **golden slice: CreateTenant** |
 | E05 Identity | users via Keycloak Admin API |

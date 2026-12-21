@@ -19,13 +19,14 @@ SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors
 | `docs/roadmap.md` | epics, deferred decisions + triggers |
 | `docs/adr/` | decisions (index in `README.md`) |
 | `backlog/` | tasks + `index.json` status |
-| `src/BuildingBlocks/` · `src/Modules/<M>/` · `src/Host/` | platform code (each module has its own `CLAUDE.md`) |
+| `src/BuildingBlocks/*/CLAUDE.md` | API and rules of each building block |
+| `src/Modules/<M>/` · `src/Host/` | platform code (each module has its own `CLAUDE.md`) |
 | `samples/Products/` | sample product service |
 
 ## Commands
 - Gate (all checks a commit must pass): `python3 orchestrator/gate.py`
 - Build: `dotnet build Platform.slnx`
-- Test all: `dotnet test Platform.slnx`
+- Test all: `dotnet test Platform.slnx` (needs Docker: tests start PostgreSQL with Testcontainers; the gate too)
 - Single test: `dotnet test tests/<Project> --filter "FullyQualifiedName~<Name>"`
 - Format check: `dotnet format Platform.slnx --verify-no-changes`
 - Dev stack (needs `deploy/.env`, see `README.md`): `docker compose -f deploy/docker-compose.yml up -d`

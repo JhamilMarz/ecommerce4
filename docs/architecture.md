@@ -26,12 +26,14 @@ orchestrator/                 Python runner for serial agents
 .claude/                      skills/ and agents/ (implementer, reviewer)
 src/
   BuildingBlocks/
-    Platform.SharedKernel/    Result, Error, Money, entity base, domain events, clock
-    Platform.Web/             ProblemDetails, exception handler, error_log writer, logging, health, module + manifest registration
+    Platform.SharedKernel/    Result, Error, ValidationError, Money (planned: entity base, domain events)
+    Platform.Web/             ProblemDetails, exception handler, error_log writer, logging, health, TimeProvider,
+                              IModule registration, Mediator behaviors (planned: manifest registration, E06)
     Platform.Auth/            JWT validation, current user/tenant, RequirePermission, permission cache, service-to-service tokens
     Platform.MultiTenancy/    tenant resolution, search_path interceptor, tenant schema migration runner
     Platform.Persistence/     EF Core base, audit interceptor, outbox
-    Platform.Testing/         fake JWT issuer, Testcontainers fixtures, helpers
+    Platform.Testing/         PostgreSQL Testcontainers fixture (planned: fake JWT issuer, E03)
+                              API and rules per block: src/BuildingBlocks/*/CLAUDE.md
   Modules/
     Tenants/  Identity/  Access/  Currencies/  Audit/  Diagnostics/
       Platform.Modules.X/             internal implementation (+ CLAUDE.md)
@@ -98,7 +100,7 @@ SPA ─ Bearer JWT ───────► products-api
 | Errors | `Result<T>` for expected errors, RFC 9457 Problem Details, error codes, `traceId` | 0006 |
 | Events | Outbox table in Postgres + background dispatcher, `IEventBus` abstraction | 0005 |
 | Cache | `HybridCache`, memory only (Redis L2 later) | 0002 |
-| Logs | Built-in JSON console logger, scopes with traceId/tenant/user | 0007 |
+| Logs | Built-in JSON console logger, scopes with service name and traceId (tenant/user scope planned, E03) | 0007 |
 | Audit | Opt-in `IAudited` entities, old/new values, same transaction | 0010 |
 | i18n / time / money | UTC, IANA zones, ISO 4217 `Money`, codes translated in the client | 0008 |
 | Background jobs | `BackgroundService` + `PeriodicTimer` | 0005 |
