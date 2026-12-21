@@ -1,0 +1,109 @@
+"""Cheap repository checks run by the gate: context sizes and likely secrets. Standard library only."""
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+ROOT_CLAUDE_MAX_LINES = 80
+MODULE_CLAUDE_MAX_LINES = 40
+TASK_MAX_LINES = 60
+MAX_SCANNED_BYTES = 1_000_000
+ALLOWLIST = Path(__file__).resolve().parent / "secret_allowlist.txt"
+
+SECRET_PATTERNS = (
+    ("private key header", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
+    ("AWS access key id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("JWT-shaped token", re.compile(r"\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}")),
+    (
+        "literal password or secret",
+        re.compile(r"""(?ix)\b(?:password|pwd|\w*secret)\b["']?(?:[ \t]*=|:)\s*["']?(?P<value>[^\s"';,`]+)"""),
+    ),
+)
+
+
+def _line_count(path: Path) -> int:
+    with path.open("rb") as file:
+        return sum(1 for _ in file)
+
+
+def check_context(root: Path) -> tuple[bool, list[str]]:
+    """Fail when CLAUDE.md files or the task files of todo tasks exceed their line limits."""
+    candidates: list[tuple[Path, int]] = []
+    if (root / "CLAUDE.md").is_file():
+        candidates.append((root / "CLAUDE.md", ROOT_CLAUDE_MAX_LINES))
+    for top in ("src", "samples"):
+        for path in sorted((root / top).rglob("CLAUDE.md")):
+            candidates.append((path, MODULE_CLAUDE_MAX_LINES))
+    index = root / "backlog" / "index.json"
+    if index.is_file():
+        for task in json.loads(index.read_text(encoding="utf-8")).get("tasks", []):
+            path = root / "backlog" / task["file"]
+            if task.get("status") == "todo" and path.is_file():
+                candidates.append((path, TASK_MAX_LINES))
+    findings = []
+    for path, maximum in candidates:
+        count = _line_count(path)
+        if count > maximum:
+            findings.append(f"{path.relative_to(root).as_posix()}: {count} lines, maximum {maximum}")
+    return not findings, findings
+
+
+def load_allowlist(path: Path = ALLOWLIST) -> set[str]:
+    """Lines are `path reason`; blank lines and `#` comments are ignored."""
+    if not path.is_file():
+        return set()
+    entries = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return {entry.split(None, 1)[0] for entry in entries if entry and not entry.startswith("#")}
+
+
+def _candidate_files(root: Path) -> list[str]:
+    """Files tracked by git or new and not ignored; a plain walk outside a git repository."""
+    try:
+        process = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=True,
+        )
+        return sorted({name for name in process.stdout.decode("utf-8", "replace").split("\0") if name})
+    except (OSError, subprocess.CalledProcessError):
+        found = []
+        for directory, directories, files in os.walk(root):
+            directories[:] = [name for name in directories if name != ".git"]
+            found.extend(Path(directory, name).relative_to(root).as_posix() for name in files)
+        return sorted(found)
+
+
+def _is_placeholder(value: str) -> bool:
+    # `${NAME}` as the task says; `<NAME>` is the same idea in documentation.
+    return value.startswith(("${", "<")) or not value.strip("\"'")
+
+
+def _secret_kinds(line: str) -> list[str]:
+    kinds = []
+    for kind, pattern in SECRET_PATTERNS:
+        for match in pattern.finditer(line):
+            value = match.groupdict().get("value")
+            if value is None or not _is_placeholder(value):
+                kinds.append(kind)
+                break
+    return kinds
+
+
+def check_secrets(root: Path, allowlist: set[str] | None = None) -> tuple[bool, list[str]]:
+    """Fail on likely secrets; reports path, line and kind, never the value."""
+    allowed = load_allowlist() if allowlist is None else allowlist
+    findings = []
+    for name in _candidate_files(root):
+        path = root / name
+        if name in allowed or not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_SCANNED_BYTES:
+            continue
+        data = path.read_bytes()
+        if b"\0" in data[:8000]:
+            continue
+        for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), start=1):
+            findings.extend(f"{name}:{number}: {kind}" for kind in _secret_kinds(line))
+    return not findings, findings

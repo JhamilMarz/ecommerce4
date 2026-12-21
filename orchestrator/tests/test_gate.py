@@ -79,7 +79,7 @@ Ran 3 tests in 0.001s
 FAILED (failures=1)
 """
 
-STEP_NAMES = ["build", "format", "tests", "coverage", "orchestrator tests"]
+STEP_NAMES = ["context", "build", "format", "tests", "coverage", "orchestrator tests"]
 
 
 class FakeRunner:
@@ -141,6 +141,13 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(gate.GateResult(False, step, "unrecognized failure"), result)
                 self.assertEqual(executed, runner.executed)
                 self.assertEqual(STEP_NAMES[: STEP_NAMES.index(step)], self.passed_steps)
+
+    def test_should_fail_before_build_when_context_check_fails(self):
+        (self.root / "CLAUDE.md").write_text("line\n" * 81, encoding="utf-8")
+        runner = FakeRunner()
+        result = self.run_gate(runner)
+        self.assertEqual(gate.GateResult(False, "context", "CLAUDE.md: 81 lines, maximum 80"), result)
+        self.assertEqual([], runner.commands)
 
     def test_should_return_coverage_report_when_threshold_is_missed(self):
         runner = FakeRunner(hits=0)
@@ -233,8 +240,8 @@ class GateTests(unittest.TestCase):
         code, lines = self.run_main(FakeRunner({"-m": f"F\n{failure}"}))
         self.assertEqual(1, code)
         self.assertLessEqual(len(lines), 60)
-        self.assertEqual("orchestrator tests: FAILED", lines[4])
-        self.assertEqual("... 446 more lines", lines[-1])
+        self.assertEqual("orchestrator tests: FAILED", lines[5])
+        self.assertEqual("... 447 more lines", lines[-1])
 
     def test_should_report_failure_when_command_does_not_exist(self):
         code, output = gate.run_command(["command-that-does-not-exist"], self.root)

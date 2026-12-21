@@ -136,8 +136,8 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Metrics | one line per agent run in `backlog/metrics.jsonl` (task, role, attempt, model, effort, is_error, turns, duration, cost, tokens, denial count), part of the task commit; agents run with `--output-format json` | Done |
 | Permission denials | each distinct denial of a task becomes an inbox entry (`source` `orchestrator`, `type` `process`) naming tool and command or path | Done |
 | Findings inbox and triage | `backlog/inbox.jsonl`, triage task per epic | Done |
-| Context size checks | gate check | Planned (C-005) |
-| Secret scan | gate check | Planned (C-005) |
+| Context size checks | gate step `context` (`orchestrator/checks.py`): root `CLAUDE.md` ≤ 80 lines, other `CLAUDE.md` under `src/` and `samples/` ≤ 40, task files of `todo` tasks ≤ 60 | Done |
+| Secret scan | same gate step: private key header, AWS key id, JWT, literal `Password=`/`password:`/`secret` value in tracked or new files; accepted findings in `orchestrator/secret_allowlist.txt` (`path reason`) | Done |
 | Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
 | Notifications | the owner reads the output of `run.py` | Not handled |
 

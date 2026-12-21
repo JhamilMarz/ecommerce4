@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+import checks
 import coverage_check
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -145,7 +146,17 @@ def _check_coverage(_: Runner, root: Path) -> tuple[bool, list[str]]:
     return passed, report.splitlines()
 
 
+def _check_context(_: Runner, root: Path) -> tuple[bool, list[str]]:
+    # Sizes and secrets are one step: both are cheap file checks that fail before the build starts.
+    for check in (checks.check_context, checks.check_secrets):
+        passed, findings = check(root)
+        if not passed:
+            return False, findings
+    return True, []
+
+
 STEPS = (
+    ("context", _check_context),
     ("build", _command_step(["dotnet", "build", SOLUTION, "--nologo", "-warnaserror"], trim_diagnostics)),
     ("format", _command_step(["dotnet", "format", SOLUTION, "--verify-no-changes", "--no-restore"], trim_diagnostics)),
     # The solution includes the architecture tests, so they have no step of their own.
