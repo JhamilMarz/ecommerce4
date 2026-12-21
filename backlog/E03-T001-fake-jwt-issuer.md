@@ -4,7 +4,7 @@ title: Fake JWT issuer
 epic: E03
 model: sonnet
 commit: test(testing)
-depends_on: [C-001]
+depends_on: [C-002, C-004, C-005]
 ---
 ## Goal
 Add a fake JWT issuer to `Platform.Testing`, so that the authentication and authorization tests of E03 and later epics create signed tokens with any claims, without Keycloak and without network calls.
