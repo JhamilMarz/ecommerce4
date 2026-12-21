@@ -31,6 +31,11 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     dotnet user-secrets set ConnectionStrings:Ops "Host=localhost;Port=5432;Database=ops;Username=ops;Password=<OPS_DB_PASSWORD>" --project src/Host/Platform.Host
     ```
     Outside Development use the environment variable `ConnectionStrings__Ops`. Without it the host still runs, logs a warning and does not store unexpected errors.
+5. Give it the `Platform` connection string too, with the `PLATFORM_DB_PASSWORD` of `deploy/.env`:
+    ```bash
+    dotnet user-secrets set ConnectionStrings:Platform "Host=localhost;Port=5432;Database=platform;Username=platform;Password=<PLATFORM_DB_PASSWORD>" --project src/Host/Platform.Host
+    ```
+    Outside Development use `ConnectionStrings__Platform`. `GET /health/live` answers while the process runs. `GET /health/ready` answers 503 `Unhealthy` without the `platform` database, and 200 `Degraded` when only `ops` is missing.
 
 # Para la próxima sesión, después de limpiar:
 

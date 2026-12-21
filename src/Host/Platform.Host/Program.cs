@@ -7,6 +7,7 @@ var builder = WebApplication.CreateBuilder(args);
 IModule[] modules = [];
 
 builder.Services.AddPlatformWeb();
+builder.Services.AddRequiredDatabase("Platform");
 builder.Services.AddModules(builder.Configuration, modules);
 
 // Generated code. Scoped, because handlers use the DbContext of the request.

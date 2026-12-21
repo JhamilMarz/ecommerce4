@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using Mediator;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Platform.Web.ErrorLog;
+using Platform.Web.Health;
 using Platform.Web.Logging;
 using Platform.Web.Messaging;
 using Platform.Web.Problems;
@@ -31,6 +34,7 @@ public static class PlatformWebExtensions
         services.AddProblemDetails(options => options.CustomizeProblemDetails = ProblemDetailsEnricher.Enrich);
         services.AddExceptionHandler<GlobalExceptionHandler>();
         services.AddPlatformErrorLog();
+        services.AddPlatformHealth();
 
         // Registration order is execution order: logging is outermost, so it also sees validation failures.
         services.TryAddEnumerable(
@@ -42,10 +46,33 @@ public static class PlatformWebExtensions
         return services;
     }
 
-    /// <summary>Adds the platform middleware to the request pipeline.</summary>
+    /// <summary>
+    /// Says which database this host cannot work without: <c>/health/ready</c> answers 503 while the database of
+    /// the connection string <paramref name="connectionStringName"/> is down or the string is missing.
+    /// </summary>
+    public static IServiceCollection AddRequiredDatabase(
+        this IServiceCollection services,
+        string connectionStringName)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionStringName);
+
+        return services.AddDatabaseCheck(
+            $"database:{connectionStringName}",
+            connectionStringName,
+            HealthStatus.Unhealthy);
+    }
+
+    /// <summary>
+    /// Adds the platform middleware to the request pipeline and maps the anonymous health endpoints
+    /// <c>/health/live</c> and <c>/health/ready</c>. <paramref name="app"/> must also map endpoints, as a
+    /// <see cref="WebApplication"/> does.
+    /// </summary>
     public static IApplicationBuilder UsePlatformWeb(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        var endpoints = app as IEndpointRouteBuilder
+            ?? throw new ArgumentException("The health endpoints need an endpoint route builder.", nameof(app));
 
         // Guarantees a W3C activity per request, so every response can carry a traceId.
         app.Use(static async (context, next) =>
@@ -74,6 +101,8 @@ public static class PlatformWebExtensions
             var problem = PlatformProblems.ForStatus(httpContext.Response.StatusCode);
             return new PlatformProblemResult(problem).ExecuteAsync(httpContext);
         });
+
+        endpoints.MapPlatformHealth();
 
         return app;
     }
