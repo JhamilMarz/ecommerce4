@@ -14,4 +14,7 @@ public sealed class PlatformAuthOptions
 
     /// <summary>Audience every access token must carry, for example <c>platform-api</c>.</summary>
     public string? Audience { get; set; }
+
+    /// <summary>How long the role → permissions map of a tenant stays cached. Default 5 minutes; must be positive.</summary>
+    public TimeSpan PermissionCacheTtl { get; set; } = TimeSpan.FromMinutes(5);
 }

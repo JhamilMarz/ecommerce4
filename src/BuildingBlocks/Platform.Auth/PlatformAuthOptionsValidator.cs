@@ -9,6 +9,8 @@ internal sealed class PlatformAuthOptionsValidator(IHostEnvironment environment)
     private const string AuthorityKey = PlatformAuthOptions.SectionName + ":" + nameof(PlatformAuthOptions.Authority);
     private const string AudienceKey = PlatformAuthOptions.SectionName + ":" + nameof(PlatformAuthOptions.Audience);
 
+    private const string TtlKey = PlatformAuthOptions.SectionName + ":" + nameof(PlatformAuthOptions.PermissionCacheTtl);
+
     public ValidateOptionsResult Validate(string? name, PlatformAuthOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -31,6 +33,11 @@ internal sealed class PlatformAuthOptionsValidator(IHostEnvironment environment)
         if (string.IsNullOrWhiteSpace(options.Audience))
         {
             failures.Add($"{AudienceKey} is required: the audience of the access tokens.");
+        }
+
+        if (options.PermissionCacheTtl <= TimeSpan.Zero)
+        {
+            failures.Add($"{TtlKey} must be greater than zero.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

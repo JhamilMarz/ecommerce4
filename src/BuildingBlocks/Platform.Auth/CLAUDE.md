@@ -28,10 +28,13 @@ Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw 
 - `IsPlatformAdmin` only from `realm_access.roles` containing `platform-admin`; `roles` never grants it.
 - Log scope and error log: `UsePlatformAuth` adds `TenantId`/`UserId` (ids only) to the log scope after authentication; unhandled exceptions store them as `tenant_id`/`user_id`. Anonymous: neither; no tenant: only `UserId`. Implemented through the internal `IRequestIdentitySource` of `Platform.Web`.
 - A token whose `sub` is not a Guid is rejected: 401 `GENERAL.UNAUTHORIZED`.
+### Permission check
+Inject `IPermissionChecker` (scoped): `HasPermissionAsync("x.y.z", ct)`; bad name → `ArgumentException`; false for no tenant/roles/unknown role.
+- Host registers `IPermissionSource` (tenant id → role id → permissions); missing → `InvalidOperationException` at first check.
+- Cached per tenant (`HybridCache`, memory, failures not cached); `Platform:Auth:PermissionCacheTtl` default `00:05:00`, > 0.
 
 ## Not here
-- Permissions and `RequirePermission` (E03-T005/T006), service-to-service tokens (E09), Keycloak realm setup (E04).
-- Logging tokens or claim values: never.
+- `RequirePermission` (E03-T006), service tokens (E09), realm setup (E04). Logging tokens or claim values: never.
 
 ## Test
 `dotnet test tests/Platform.Auth.Tests` (no Docker needed). Tests use `FakeJwtIssuer` + `TrustFakeJwtIssuer` from `Platform.Testing`; they still need `Platform:Auth` settings, which startup validates.

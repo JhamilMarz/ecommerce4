@@ -6,6 +6,8 @@
   <ItemGroup>
     <!-- Local validation of Keycloak access tokens (ADR-0002). -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- In-memory cache of the role -> permissions map (ADR-0002); no L2 until the Redis trigger. -->
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
     <!-- Direct reference only to lift the vulnerable transitive version; see Directory.Packages.props. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>

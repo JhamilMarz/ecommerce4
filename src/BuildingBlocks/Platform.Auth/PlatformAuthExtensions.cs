@@ -30,6 +30,8 @@ public static class PlatformAuthExtensions
 
         services.AddHttpContextAccessor();
         services.TryAddScoped<ICurrentUser, CurrentUser>();
+        services.AddHybridCache(); // memory only (L1); no distributed cache until the Redis trigger
+        services.TryAddScoped<IPermissionChecker, PermissionChecker>();
         services.TryAddSingleton<IRequestIdentitySource, CurrentUserIdentitySource>();
 
         services.AddSingleton<IConfigureOptions<JwtBearerOptions>, JwtBearerOptionsSetup>();
