@@ -1,3 +1,4 @@
+using Platform.Auth;
 using Platform.Web;
 using Platform.Web.Modules;
 
@@ -7,6 +8,7 @@ var builder = WebApplication.CreateBuilder(args);
 IModule[] modules = [];
 
 builder.Services.AddPlatformWeb();
+builder.Services.AddPlatformAuth();
 builder.Services.AddRequiredDatabase("Platform");
 builder.Services.AddModules(builder.Configuration, modules);
 
@@ -15,7 +17,9 @@ builder.Services.AddMediator(options => options.ServiceLifetime = ServiceLifetim
 
 var app = builder.Build();
 
+// Order matters: platform middleware and health first, then authentication and authorization, then endpoints.
 app.UsePlatformWeb();
+app.UsePlatformAuth();
 app.MapModules();
 
 app.Run();

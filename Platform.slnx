@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/Platform.Auth/Platform.Auth.csproj" />
     <Project Path="src/BuildingBlocks/Platform.SharedKernel/Platform.SharedKernel.csproj" />
     <Project Path="src/BuildingBlocks/Platform.Testing/Platform.Testing.csproj" />
     <Project Path="src/BuildingBlocks/Platform.Web/Platform.Web.csproj" />
@@ -9,6 +10,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Platform.Architecture.Tests/Platform.Architecture.Tests.csproj" />
+    <Project Path="tests/Platform.Auth.Tests/Platform.Auth.Tests.csproj" />
     <Project Path="tests/Platform.Host.Tests/Platform.Host.Tests.csproj" />
     <Project Path="tests/Platform.SharedKernel.Tests/Platform.SharedKernel.Tests.csproj" />
     <Project Path="tests/Platform.Testing.Tests/Platform.Testing.Tests.csproj" />

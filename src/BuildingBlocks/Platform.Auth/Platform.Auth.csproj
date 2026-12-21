@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Local validation of Keycloak access tokens (ADR-0002). -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- Direct reference only to lift the vulnerable transitive version; see Directory.Packages.props. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Platform.Auth.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Platform.SharedKernel/Platform.SharedKernel.csproj" />
+    <ProjectReference Include="../Platform.Web/Platform.Web.csproj" />
+  </ItemGroup>
+</Project>

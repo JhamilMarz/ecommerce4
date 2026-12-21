@@ -37,6 +37,11 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     dotnet user-secrets set ConnectionStrings:Platform "Host=localhost;Port=5432;Database=platform;Username=platform;Password=<PLATFORM_DB_PASSWORD>" --project src/Host/Platform.Host
     ```
     Outside Development use `ConnectionStrings__Platform`. `GET /health/live` answers while the process runs. `GET /health/ready` answers 503 `Unhealthy` without the `platform` database, and 200 `Degraded` when only `ops` is missing.
+6. Authentication settings `Platform:Auth` (not secrets): `Authority` is the Keycloak realm URL the tokens come from, `Audience` the audience every access token must carry. `src/Host/Platform.Host/appsettings.Development.json` sets them for the local Keycloak (`http://localhost:8080/realms/platform`, `platform-api`); change them there or override them with user secrets:
+    ```bash
+    dotnet user-secrets set Platform:Auth:Authority "http://localhost:8080/realms/platform" --project src/Host/Platform.Host
+    ```
+    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`.
 
 ## Orchestrator (agents)
 

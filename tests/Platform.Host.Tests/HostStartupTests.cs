@@ -12,7 +12,7 @@ public sealed class HostStartupTests(HostFactory factory)
     [Fact]
     public async Task Should_ReturnNotFound_When_RouteIsUnknown()
     {
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAuthenticatedClient();
 
         using var response = await client.GetAsync(
             new Uri("/unknown-route", UriKind.Relative),

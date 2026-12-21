@@ -67,9 +67,9 @@ public sealed class ErrorLogStartupTests(HostFactory factory, PostgresFixture po
     {
         using var client = host.CreateClient();
         using var response = await client.GetAsync(
-            new Uri("/unknown-route", UriKind.Relative),
+            new Uri("/health/live", UriKind.Relative),
             TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     private WebApplicationFactory<Program> WithOps(string connectionString, ILoggerProvider logs) =>

@@ -10,6 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../BuildingBlocks/Platform.Auth/Platform.Auth.csproj" />
     <ProjectReference Include="../../BuildingBlocks/Platform.SharedKernel/Platform.SharedKernel.csproj" />
     <ProjectReference Include="../../BuildingBlocks/Platform.Web/Platform.Web.csproj" />
   </ItemGroup>
