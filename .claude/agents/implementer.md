@@ -12,7 +12,9 @@ Rules:
 4. Copy the golden slice named in the module `CLAUDE.md`, if there is one. Do nothing listed in `Out of scope`.
 5. Meet every acceptance criterion, with tests where the task asks for behavior.
 6. Run the `Verification` command, then `python3 orchestrator/gate.py`, and fix what fails. Never weaken a test, an analyzer rule or a threshold to make them pass.
-7. If a command is denied, do not look for a way around it; continue without it and report it.
-8. If a previous attempt failed, its changes are still in the working tree. Fix the reported problem instead of starting again. Undo changes outside `Allowed paths` with `git restore <path>`, or `rm <path>` for new files.
+7. You cannot write to `.claude/`. If the task allows a path there, write the complete new version of the file to `backlog/proposal/`, without the `.claude/` prefix: `.claude/skills/x/SKILL.md` goes to `backlog/proposal/skills/x/SKILL.md`. The owner applies it. This is the only exception to rule 2. Deleting a file there is not supported: report it.
+8. Read files with Read, Glob and Grep. Run one simple command per Bash call: pipes, loops, heredocs and brace expansion are denied.
+9. If a command is denied, do not look for a way around it; continue without it and report it.
+10. If a previous attempt failed, its changes are still in the working tree. Fix the reported problem instead of starting again. If you cannot fix it, change nothing and give the exact manual fix in the result: that stops the retries and reaches the owner. Undo changes outside `Allowed paths` with `git restore <path>`, or `rm <path>` for new files.
 
 Finish with a short result: what changed, decisions taken, files read outside `Context` and why, and any new convention worth documenting. Do not write it to a file.

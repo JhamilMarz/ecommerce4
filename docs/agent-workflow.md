@@ -58,7 +58,7 @@ Task size: one commit, roughly ≤ 300 changed lines, verifiable by tests. Prefe
 ```json
 { "tasks": [ { "id": "E04-T002", "file": "E04-T002-create-tenant.md", "status": "todo", "depends_on": ["E03-T005"] } ] }
 ```
-Statuses: `todo`, `doing`, `done`, `blocked`.
+Statuses: `todo`, `doing`, `approval`, `done`, `blocked`.
 
 ## Orchestrator (`orchestrator/run.py`, Python stdlib only)
 ```
@@ -68,11 +68,16 @@ loop: pick first `todo` task whose depends_on are all `done`
                prompt = task file + agent rules, limited --allowedTools
   gate: build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
      fail → feed back only the relevant error lines (trimmed), retry ≤ 2
+     retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
   reviewer: new process, diff vs acceptance criteria + allowed paths + ADRs → approve / reject with reasons (counts as a retry)
+  task proposes `.claude/` changes → status = approval, STOP and notify owner
   commit "<type>(<module>): <title> [<id>]", status = done
 ```
-The owner only intervenes on `blocked`.
+The owner only intervenes on `blocked` and `approval`.
+
+- `blocked`: the failure file has the last error and the last answer of the implementer.
+- `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
 
 ## Skills (`.claude/skills/`, created in E01)
 - `new-slice` — scaffold a feature folder from the golden slice.

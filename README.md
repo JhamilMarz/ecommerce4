@@ -86,3 +86,7 @@ python3 orchestrator/run.py # todas las listas
 - run.py lanza claude por su cuenta: consume tokens; no hace falta abrir Claude Code para usarlo.
 - Hoy run.py dirá No task is ready: primero hay que crear las tareas de E02.
 - gate.py lo puedes correr cuando quieras, también tras cambios a mano.
+
+Estado nuevo approval: la tarea se detiene ahí. python3 orchestrator/run.py --approve <id> (ej. E02-T008) muestra el diff y pregunta. Si aceptas, aplica, corre el gate y hace commit.
+
+Importante: con una tarea en blocked o approval, no hagas commit de los cambios a medias, como pasó con T007. El reviewer y --approve comparan contra el último commit.
