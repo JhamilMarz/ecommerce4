@@ -6,6 +6,8 @@
   <ItemGroup>
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="Mediator.Abstractions" />
+    <!-- Plain ADO.NET for the error log: one table and one insert do not need EF Core. -->
+    <PackageReference Include="Npgsql" />
   </ItemGroup>
 
   <ItemGroup>

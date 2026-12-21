@@ -1,4 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- Local connection strings live in user secrets (Development only), never in the repository. -->
+    <UserSecretsId>platform-host</UserSecretsId>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- Only in the outermost project: it generates the code for the messages of every module. -->
     <PackageReference Include="Mediator.SourceGenerator" PrivateAssets="all" />

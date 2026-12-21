@@ -4,6 +4,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/BuildingBlocks/Platform.Testing/Platform.Testing.csproj" />
     <ProjectReference Include="../../src/Host/Platform.Host/Platform.Host.csproj" />
   </ItemGroup>
 </Project>

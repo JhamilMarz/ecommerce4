@@ -2,14 +2,19 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
+using Platform.SharedKernel.Results;
+using Platform.Web.ErrorLog;
 
 namespace Platform.Web.Problems;
 
 /// <summary>
-/// Turns exceptions into Problem Details without exposing anything about them. Requests aborted by the
-/// client never get here: the exception handler middleware deals with them without logging an error.
+/// Turns exceptions into Problem Details without exposing anything about them, and records unexpected ones in
+/// the error log. Requests aborted by the client never get here: the exception handler middleware deals with
+/// them without logging an error.
 /// </summary>
-internal sealed partial class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IExceptionHandler
+internal sealed partial class GlobalExceptionHandler(
+    ILogger<GlobalExceptionHandler> logger,
+    IErrorLog errorLog) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
@@ -27,6 +32,8 @@ internal sealed partial class GlobalExceptionHandler(ILogger<GlobalExceptionHand
 
         if (!rejected)
         {
+            var traceId = problem.Extensions[ProblemDetailsEnricher.TraceIdKey];
+
             // The route pattern, not the path: paths can carry personal data.
             var endpoint = httpContext.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
             LogUnhandled(
@@ -34,7 +41,15 @@ internal sealed partial class GlobalExceptionHandler(ILogger<GlobalExceptionHand
                 exception,
                 httpContext.Request.Method,
                 (endpoint as RouteEndpoint)?.RoutePattern.RawText,
-                problem.Extensions[ProblemDetailsEnricher.TraceIdKey]);
+                traceId);
+
+            // The error log is access-controlled support data (see docs/errors.md), so it keeps the path.
+            errorLog.Record(new UnexpectedError(GeneralErrorCodes.Unexpected, exception)
+            {
+                TraceId = traceId as string,
+                Method = httpContext.Request.Method,
+                Path = (httpContext.Request.PathBase + httpContext.Request.Path).Value,
+            });
         }
 
         httpContext.Response.StatusCode = status;

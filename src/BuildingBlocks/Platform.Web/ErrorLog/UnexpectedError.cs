@@ -7,7 +7,10 @@ namespace Platform.Web.ErrorLog;
 /// <param name="Exception">The failure.</param>
 public sealed record UnexpectedError(string Code, Exception Exception)
 {
-    /// <summary>W3C trace id. Defaults to the current activity, or a new id when there is none.</summary>
+    /// <summary>
+    /// W3C trace id: the 32-character trace id, or the full id (stored as its trace id part). Defaults to the
+    /// current activity, or a new id when there is none.
+    /// </summary>
     public string? TraceId { get; init; }
 
     /// <summary>Tenant, when known.</summary>

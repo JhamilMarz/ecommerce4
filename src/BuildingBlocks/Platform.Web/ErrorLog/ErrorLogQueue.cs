@@ -65,7 +65,7 @@ internal sealed class ErrorLogQueue : IErrorLog
             Guid.CreateVersion7(now),
             now,
             _service.Name,
-            error.TraceId ?? CurrentTraceId(),
+            TraceIdPart(error.TraceId) ?? CurrentTraceId(),
             error.TenantId,
             error.UserId,
             string.IsNullOrWhiteSpace(error.Code) ? GeneralErrorCodes.Unexpected : error.Code,
@@ -82,6 +82,15 @@ internal sealed class ErrorLogQueue : IErrorLog
         Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity
             ? activity.TraceId.ToHexString()
             : ActivityTraceId.CreateRandom().ToHexString();
+
+    /// <summary>
+    /// The 32-character trace id, the same in every service and in the logs. A full W3C id
+    /// (<c>00-&lt;trace&gt;-&lt;span&gt;-&lt;flags&gt;</c>, as in the response) is cut to it.
+    /// </summary>
+    private static string? TraceIdPart(string? traceId) =>
+        traceId is { Length: 55 } && traceId.StartsWith("00-", StringComparison.Ordinal) && traceId[35] == '-'
+            ? traceId[3..35]
+            : string.IsNullOrWhiteSpace(traceId) ? null : traceId;
 
     private static string? WithoutQuery(string? path)
     {

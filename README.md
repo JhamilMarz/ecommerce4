@@ -26,6 +26,11 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     python3 orchestrator/gate.py
     ```
+4. To run the host locally, give it the `Ops` connection string (error log database) through user secrets, with the `OPS_DB_PASSWORD` of `deploy/.env`:
+    ```bash
+    dotnet user-secrets set ConnectionStrings:Ops "Host=localhost;Port=5432;Database=ops;Username=ops;Password=<OPS_DB_PASSWORD>" --project src/Host/Platform.Host
+    ```
+    Outside Development use the environment variable `ConnectionStrings__Ops`. Without it the host still runs, logs a warning and does not store unexpected errors.
 
 # Para la próxima sesión, después de limpiar:
 

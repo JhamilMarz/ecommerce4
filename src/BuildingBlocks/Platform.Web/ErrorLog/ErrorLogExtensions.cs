@@ -18,8 +18,9 @@ internal static class ErrorLogExtensions
         services.TryAddSingleton<ErrorLogQueue>();
         services.TryAddSingleton<IErrorLog>(static provider => provider.GetRequiredService<ErrorLogQueue>());
 
-        // Replaced by the real storage when a host registers one.
-        services.TryAddSingleton<IErrorLogStore, NullErrorLogStore>();
+        // A host or a test may register another store; the last registration wins.
+        services.TryAddSingleton<IErrorLogStore, PostgresErrorLogStore>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ErrorLogSchemaInitializer>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ErrorLogWriter>());
 
         return services;

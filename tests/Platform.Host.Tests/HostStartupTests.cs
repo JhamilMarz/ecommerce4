@@ -1,14 +1,13 @@
 using System.Net;
 using Mediator;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.SharedKernel.Results;
 
 namespace Platform.Host.Tests;
 
-public sealed class HostStartupTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public sealed class HostStartupTests(HostFactory factory)
+    : IClassFixture<HostFactory>
 {
     [Fact]
     public async Task Should_ReturnNotFound_When_RouteIsUnknown()

@@ -22,7 +22,7 @@
     {"id": "E02-T007", "file": "E02-T007-mediator-behaviors.md", "status": "done", "depends_on": ["E02-T005", "E02-T006"]},
     {"id": "E02-T008", "file": "E02-T008-postgres-fixture.md", "status": "done", "depends_on": ["E02-T001"]},
     {"id": "E02-T009", "file": "E02-T009-error-log-queue.md", "status": "done", "depends_on": ["E02-T004", "E02-T005"]},
-    {"id": "E02-T010", "file": "E02-T010-error-log-postgres.md", "status": "todo", "depends_on": ["E02-T008", "E02-T009"]},
+    {"id": "E02-T010", "file": "E02-T010-error-log-postgres.md", "status": "done", "depends_on": ["E02-T008", "E02-T009"]},
     {"id": "E02-T011", "file": "E02-T011-health-checks.md", "status": "todo", "depends_on": ["E02-T010"]},
     {"id": "E02-T012", "file": "E02-T012-epic-closure.md", "status": "todo", "depends_on": ["E02-T001", "E02-T002", "E02-T003", "E02-T004", "E02-T005", "E02-T006", "E02-T007", "E02-T008", "E02-T009", "E02-T010", "E02-T011"]}
   ]

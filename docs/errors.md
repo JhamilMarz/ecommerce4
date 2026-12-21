@@ -66,7 +66,10 @@ Module codes are listed in each module `CLAUDE.md`; a generated catalog will rep
 
 ## Error log (support)
 - Only **unexpected** errors (5xx, background job failures) are stored; 4xx are expected and not stored.
-- Table `ops.diagnostics.error_log`: `id, occurred_at, service, trace_id, tenant_id, user_id, code, method, path, exception_type, message, stack_trace`.
+- Table `ops.diagnostics.error_log`: `id, occurred_at, service, trace_id, tenant_id, user_id, code, method, path, exception_type, message, stack_trace`. `occurred_at` is `timestamptz`; indexes on `trace_id` and `occurred_at`.
+- `trace_id` stores the **32-character trace id**, not the full W3C id of the response (`00-<trace id>-<span id>-<flags>`): the trace id is the same in every service and in the stdout logs, so support searches by the part of the support code between the first two dashes.
+- Every service creates the table at startup (`Platform.Web`, idempotent SQL under a PostgreSQL advisory lock), because the Docker init scripts only run on an empty volume. Connection string `Ops`; `Include Error Detail` is forced off. Without the connection string, or with `ops` down, the service still runs and logs a `Warning`; when the database returns, the table is created on the next write, without a restart.
+- The exception handler records every unhandled exception (500) with method, path, exception type, message and stack trace. Requests aborted by the client are not recorded.
 - Written asynchronously in batches through a bounded channel; if the channel is full, entries are dropped and a warning is logged to stdout (requests never wait for the log).
 - Retention: **30 days**, purged daily by the Diagnostics module.
 - Query: superadmin `GET /api/diagnostics/errors?traceId=…`; tenant admin sees own tenant entries without stack trace.
