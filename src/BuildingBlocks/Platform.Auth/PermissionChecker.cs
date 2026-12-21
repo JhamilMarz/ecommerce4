@@ -1,11 +1,10 @@
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Options;
 
 namespace Platform.Auth;
 
 /// <summary>Permission check over <see cref="IPermissionSource"/>, cached per tenant with <see cref="HybridCache"/>.</summary>
-internal sealed partial class PermissionChecker(
+internal sealed class PermissionChecker(
     ICurrentUser user,
     HybridCache cache,
     IOptions<PlatformAuthOptions> options,
@@ -13,12 +12,7 @@ internal sealed partial class PermissionChecker(
 {
     public async Task<bool> HasPermissionAsync(string permission, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(permission);
-        if (!PermissionName().IsMatch(permission))
-        {
-            throw new ArgumentException(
-                "Permission must match <module>.<resource>.<action> in lowercase.", nameof(permission));
-        }
+        PermissionName.ThrowIfInvalid(permission, nameof(permission));
 
         // Optional at registration so hosts and tests start without one; a missing source is a host bug at first use.
         var source = services.GetService(typeof(IPermissionSource)) as IPermissionSource
@@ -64,7 +58,4 @@ internal sealed partial class PermissionChecker(
 
         return result;
     }
-
-    [GeneratedRegex("^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*\\z", RegexOptions.CultureInvariant)]
-    private static partial Regex PermissionName();
 }

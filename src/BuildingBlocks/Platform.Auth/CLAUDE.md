@@ -15,9 +15,8 @@ app.MapModules();
 ```
 
 - Options `Platform:Auth` (`PlatformAuthOptions`): `Authority` (realm URL; https outside `Development`), `Audience`. Missing or invalid → startup fails naming the key.
-- Metadata and signing keys come from the authority (cached by the JWT handler); clock skew 30 s; HTTPS metadata outside `Development`.
-- Claims keep their JWT names in `HttpContext.User` (`sub`, `organization`, `roles`); `Identity.Name` is `sub`.
-- Every endpoint requires an authenticated user unless it calls `.AllowAnonymous()` (fallback policy).
+- Keys come from the authority (cached by the JWT handler); clock skew 30 s.
+- Claims keep JWT names in `HttpContext.User`; `Identity.Name` is `sub`. Endpoints require a user unless `.AllowAnonymous()` (fallback policy).
 - 401: Problem Details `GENERAL.UNAUTHORIZED` + `WWW-Authenticate: Bearer ...`. 403 (any denied policy): `GENERAL.FORBIDDEN`.
 
 ### Current user
@@ -32,9 +31,10 @@ Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw 
 Inject `IPermissionChecker` (scoped): `HasPermissionAsync("x.y.z", ct)`; bad name → `ArgumentException`; false for no tenant/roles/unknown role.
 - Host registers `IPermissionSource` (tenant id → role id → permissions); missing → `InvalidOperationException` at first check.
 - Cached per tenant (`HybridCache`, memory, failures not cached); `Platform:Auth:PermissionCacheTtl` default `00:05:00`, > 0.
+- `.RequirePermission("x.y.z")` / `.RequirePlatformAdmin()` on endpoints and groups; several calls = all required; bad name → `ArgumentException` at map time. Platform admin is denied (403) on `RequirePermission`; tenant users on `RequirePlatformAdmin`.
 
 ## Not here
-- `RequirePermission` (E03-T006), service tokens (E09), realm setup (E04). Logging tokens or claim values: never.
+- Service tokens (E09), realm setup (E04). Logging tokens or claim values: never.
 
 ## Test
 `dotnet test tests/Platform.Auth.Tests` (no Docker needed). Tests use `FakeJwtIssuer` + `TrustFakeJwtIssuer` from `Platform.Testing`; they still need `Platform:Auth` settings, which startup validates.
