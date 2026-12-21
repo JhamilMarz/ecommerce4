@@ -12,6 +12,8 @@ Multi-tenant SaaS base platform (.NET 10, PostgreSQL, Keycloak, Docker) on which
 
 Prerequisites: .NET SDK 10 (see `global.json`), Docker with Compose, Python 3.12+. The orchestrator also needs the `claude` CLI.
 
+The gate needs a running Docker daemon: integration tests start their own PostgreSQL container (the dev stack does not have to be up).
+
 1. Create the local settings, then replace every value in `deploy/.env`:
     ```bash
     cp deploy/.env.example deploy/.env

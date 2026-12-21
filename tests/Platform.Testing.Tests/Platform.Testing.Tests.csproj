@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/BuildingBlocks/Platform.Testing/Platform.Testing.csproj" />
+  </ItemGroup>
+</Project>
