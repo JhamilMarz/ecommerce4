@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Test support library: only test projects may reference it. -->
   <ItemGroup>
+    <!-- Token handler and JwtBearerOptions for the fake JWT issuer (same package as the platform, ADR-0002). -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- Direct reference only to lift the vulnerable transitive version; see Directory.Packages.props. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <!-- Extensibility only (IAsyncLifetime): no test runner in src/. -->

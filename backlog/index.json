@@ -30,7 +30,7 @@
     {"id": "C-004", "file": "changes/C-004-metrics-and-usage-limit.md", "status": "done", "depends_on": ["C-003"]},
     {"id": "C-005", "file": "changes/C-005-context-and-secret-checks.md", "status": "done", "depends_on": ["C-003"]},
     {"id": "C-002", "file": "changes/C-002-recover-lost-findings.md", "status": "done", "depends_on": ["C-001"]},
-    {"id": "E03-T001", "file": "E03-T001-fake-jwt-issuer.md", "status": "todo", "depends_on": ["C-002", "C-004", "C-005"]},
+    {"id": "E03-T001", "file": "E03-T001-fake-jwt-issuer.md", "status": "done", "depends_on": ["C-002", "C-004", "C-005"]},
     {"id": "E03-T002", "file": "E03-T002-jwt-authentication.md", "status": "todo", "depends_on": ["E03-T001"]},
     {"id": "E03-T003", "file": "E03-T003-current-user.md", "status": "todo", "depends_on": ["E03-T002"]},
     {"id": "E03-T004", "file": "E03-T004-log-scope-identity.md", "status": "todo", "depends_on": ["E03-T003"]},
