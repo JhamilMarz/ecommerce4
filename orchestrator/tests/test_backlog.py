@@ -222,6 +222,18 @@ class ValidateTests(BacklogTests):
         self.set_epic("T1", "changes", "triage: yes\n")
         self.assert_problems("T1: field 'triage' must be true or false")
 
+    def test_optional_effort(self):
+        self.add("T1")
+        self.assertIsNone(backlog.load_task(self.root / "T1.md").effort)
+        self.set_epic("T1", "changes", "effort: low\n")
+        for effort in ("low", "medium", "high", "xhigh"):
+            with self.subTest(effort):
+                self.assert_problems()
+                self.assertEqual(backlog.load_task(self.root / "T1.md").effort, effort)
+            following = {"low": "medium", "medium": "high", "high": "xhigh", "xhigh": "max"}[effort]
+            self.replace_in_file("T1", f"effort: {effort}", f"effort: {following}")
+        self.assert_problems("T1: field 'effort' must be one of low, medium, high, xhigh")
+
     def test_task_under_changes_folder_loads(self):
         (self.root / "changes").mkdir()
         text = TASK.format(id="C-001", model="sonnet", depends_on="")

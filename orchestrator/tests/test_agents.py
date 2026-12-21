@@ -3,10 +3,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import agents
+from backlog import Task
 
 
 class RunProcessTests(unittest.TestCase):
@@ -45,10 +47,67 @@ class RunProcessTests(unittest.TestCase):
             self.assertFalse(marker.exists())
 
 
+def option(command, name):
+    return command[command.index(name) + 1]
+
+
+def task(model="sonnet", effort=None, triage=False):
+    return Task("X-1", "Title", model, "feat(x)", [], [], "true", Path("X-1.md"), triage, effort)
+
+
+class EffortTests(unittest.TestCase):
+    def test_should_use_default_of_model_when_task_has_no_effort(self):
+        for model, effort in (("opus", "high"), ("sonnet", "medium"), ("haiku", "medium")):
+            with self.subTest(model):
+                self.assertEqual(agents.implementer_effort(task(model)), effort)
+
+    def test_should_use_high_when_task_is_triage(self):
+        for model in ("opus", "sonnet", "haiku"):
+            with self.subTest(model):
+                self.assertEqual(agents.implementer_effort(task(model, triage=True)), "high")
+
+    def test_should_prefer_effort_of_task_over_defaults(self):
+        self.assertEqual(agents.implementer_effort(task("opus", "low")), "low")
+        self.assertEqual(agents.implementer_effort(task("sonnet", "low", triage=True)), "low")
+
+    def test_should_raise_one_level_per_retry_up_to_cap(self):
+        cases = (
+            (task("sonnet"), ["medium", "high", "high"]),
+            (task("haiku", "low"), ["low", "medium", "high"]),
+            (task("opus"), ["high", "xhigh", "xhigh"]),
+            (task("sonnet", "xhigh"), ["xhigh", "xhigh", "xhigh"]),
+        )
+        for case, expected in cases:
+            with self.subTest(model=case.model, effort=case.effort):
+                self.assertEqual([agents.implementer_effort(case, retry) for retry in range(3)], expected)
+
+
 class CommandTests(unittest.TestCase):
+    def test_should_pass_pinned_model_id_when_given_alias(self):
+        for alias in ("opus", "sonnet", "haiku"):
+            with self.subTest(alias):
+                self.assertEqual(option(agents.build_command(alias, "low"), "--model"), f"claude-{alias}-5-5")
+        self.assertEqual(option(agents.build_review_command(), "--model"), "claude-sonnet-5-5")
+
+    def test_should_pass_effort_and_limits_when_building_commands(self):
+        cases = (
+            (agents.build_command("sonnet", "medium"), "medium", "80", "4"),
+            (agents.build_review_command(), "high", "25", "1"),
+        )
+        for command, effort, turns, budget in cases:
+            with self.subTest(effort):
+                self.assertEqual(option(command, "--effort"), effort)
+                self.assertEqual(option(command, "--max-turns"), turns)
+                self.assertEqual(option(command, "--max-budget-usd"), budget)
+
+    def test_should_pass_effort_of_task_when_running_implementer(self):
+        with mock.patch("agents.run_process") as run_process:
+            agents.run_implementer(task(effort="low"), "prompt")
+        self.assertEqual(option(run_process.call_args.args[0], "--effort"), "low")
+
     def test_should_limit_permissions_when_building_command(self):
-        command = agents.build_command("haiku")
-        self.assertEqual(command[:4], ["claude", "-p", "--model", "haiku"])
+        command = agents.build_command("haiku", "medium")
+        self.assertEqual(command[:4], ["claude", "-p", "--model", "claude-haiku-5-5"])
         self.assertEqual(command[command.index("--permission-mode") + 1], "acceptEdits")
         self.assertFalse([item for item in command if "bypass" in item.lower() or "dangerously" in item])
         allowed = command[command.index("--allowedTools") + 1 : command.index("--disallowedTools")]

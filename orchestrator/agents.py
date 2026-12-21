@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from backlog import Task
+from backlog import EFFORTS, Task
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 IMPLEMENTER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "implementer.md"
@@ -49,7 +49,19 @@ IMPLEMENTER_DENIED = ("Bash(git commit *)", "Bash(git push *)", "Bash(dotnet nug
 
 # Not the model of the task: a mechanical task still needs a careful review.
 REVIEWER_MODEL = "sonnet"
+REVIEWER_EFFORT = "high"
 REVIEWER_TOOLS = ("Read", "Glob", "Grep")
+
+# Pinned: an alias moves to a new version without notice.
+MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
+DEFAULT_EFFORTS = {"opus": "high", "sonnet": "medium", "haiku": "medium"}
+TRIAGE_EFFORT = "high"
+
+# Stop an agent that loops. The budget is the estimate of the client at list price, not the subscription quota.
+IMPLEMENTER_MAX_TURNS = 80
+IMPLEMENTER_MAX_BUDGET_USD = 4
+REVIEWER_MAX_TURNS = 25
+REVIEWER_MAX_BUDGET_USD = 1
 
 
 class AgentResult(NamedTuple):
@@ -137,11 +149,25 @@ def parse_followups(output: str) -> list[dict[str, str]]:
     return [{"type": "unparsed", "text": tail, "path": ""}]
 
 
-def _base_command(model: str, permission_mode: str, tools: tuple[str, ...]) -> list[str]:
+def implementer_effort(task: Task, retry: int = 0) -> str:
+    """Return the effort of the implementer: one level more for each retry, up to a cap."""
+    base = task.effort or (TRIAGE_EFFORT if task.triage else DEFAULT_EFFORTS[task.model])
+    start = EFFORTS.index(base)
+    # A task that already starts above the cap keeps its effort.
+    cap = max(start, EFFORTS.index("xhigh" if task.model == "opus" else "high"))
+    return EFFORTS[min(start + retry, cap)]
+
+
+def _base_command(
+    model: str, effort: str, max_turns: int, max_budget_usd: float, permission_mode: str, tools: tuple[str, ...]
+) -> list[str]:
     """The prompt goes to stdin, because the tool options accept any number of values."""
     return [
         "claude", "-p",
-        "--model", model,
+        "--model", MODEL_IDS[model],
+        "--effort", effort,
+        "--max-turns", str(max_turns),
+        "--max-budget-usd", str(max_budget_usd),
         "--permission-mode", permission_mode,
         "--permission-prompts", "none",
         # Personal settings and MCP servers must not widen what an agent can do.
@@ -151,16 +177,19 @@ def _base_command(model: str, permission_mode: str, tools: tuple[str, ...]) -> l
     ]  # fmt: skip
 
 
-def build_command(model: str) -> list[str]:
+def build_command(model: str, effort: str) -> list[str]:
+    limits = (IMPLEMENTER_MAX_TURNS, IMPLEMENTER_MAX_BUDGET_USD)
     return [
-        *_base_command(model, "acceptEdits", IMPLEMENTER_TOOLS),
+        *_base_command(model, effort, *limits, "acceptEdits", IMPLEMENTER_TOOLS),
         "--allowedTools", *IMPLEMENTER_ALLOWED,
         "--disallowedTools", *IMPLEMENTER_DENIED,
     ]  # fmt: skip
 
 
 def build_review_command() -> list[str]:
-    return [*_base_command(REVIEWER_MODEL, "dontAsk", REVIEWER_TOOLS), "--allowedTools", *REVIEWER_TOOLS]
+    limits = (REVIEWER_MAX_TURNS, REVIEWER_MAX_BUDGET_USD)
+    command = _base_command(REVIEWER_MODEL, REVIEWER_EFFORT, *limits, "dontAsk", REVIEWER_TOOLS)
+    return [*command, "--allowedTools", *REVIEWER_TOOLS]
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -210,7 +239,7 @@ def run_process(
 
 
 def run_implementer(task: Task, prompt: str) -> AgentResult:
-    return run_process(build_command(task.model), prompt)
+    return run_process(build_command(task.model, implementer_effort(task)), prompt)
 
 
 def run_reviewer(task: Task, prompt: str) -> AgentResult:

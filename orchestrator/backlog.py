@@ -18,6 +18,7 @@ INBOX_NAME = "inbox.jsonl"  # Findings of the agents that no triage task has han
 CHANGES_EPIC = "changes"  # Change tasks are not an epic, so they need no triage task.
 STATUSES = ("todo", "doing", "approval", "done", "blocked")
 MODELS = ("opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh")  # Lowest first.
 REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
 REQUIRED_SECTIONS = ("Goal", "Context", "Allowed paths", "Acceptance criteria", "Verification", "Out of scope")
 
@@ -39,6 +40,7 @@ class Task:
     verification: str
     path: Path
     triage: bool = False  # The task that empties the inbox of an epic.
+    effort: str | None = None  # Overrides the default effort of the implementer.
 
 
 def _parse_front_matter(lines: list[str]) -> Fields:
@@ -98,6 +100,8 @@ def _task_problems(fields: Fields, sections: dict[str, str]) -> list[str]:
         problems.append(f"unknown model '{fields['model']}'")
     if "triage" in fields and fields["triage"] not in ("true", "false"):
         problems.append("field 'triage' must be true or false")
+    if "effort" in fields and fields["effort"] not in EFFORTS:
+        problems.append(f"field 'effort' must be one of {', '.join(EFFORTS)}")
     problems += [f"missing section '{name}'" for name in REQUIRED_SECTIONS if not sections.get(name)]
     if sections.get("Allowed paths") and not _allowed_patterns(sections["Allowed paths"]):
         problems.append("section 'Allowed paths' has no '- <path>' lines")
@@ -129,6 +133,7 @@ def load_task(path: Path) -> Task:
         verification=sections["Verification"],
         path=path,
         triage=fields.get("triage") == "true",
+        effort=fields.get("effort"),
     )
 
 

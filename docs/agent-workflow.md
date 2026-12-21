@@ -35,6 +35,7 @@ epic: E04
 model: sonnet            # opus = decomposition/hard design, sonnet = default, haiku = mechanical
 commit: feat(tenants)    # type(scope) used by the orchestrator for the commit message
 depends_on: [E03-T005]
+# effort: high           optional: low, medium, high, xhigh; overrides the implementer default
 ---
 ## Goal
 One paragraph: what and why.
@@ -86,8 +87,8 @@ Statuses: `todo`, `doing`, `approval`, `done`, `blocked`.
 ```
 loop: pick first `todo` task whose depends_on are all `done`
   status = doing
-  implementer: new `claude -p` process (fresh context), model from task,
-               prompt = task file + agent rules, limited --allowedTools
+  implementer: new `claude -p` process (fresh context), model from task, effort by role,
+               prompt = task file + agent rules, limited --allowedTools, turn and spend caps
   paths: changes only in Allowed paths (index.json and inbox.jsonl included), else fail
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
   gate: build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
@@ -103,6 +104,41 @@ The owner only intervenes on `blocked` and `approval`.
 
 - `blocked`: the failure file has the last error and the last answer of the implementer.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
+
+## Models, effort and limits
+Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constants: `orchestrator/agents.py`.
+
+| Task `model` | Pinned id | Implementer effort | Retry cap |
+|---|---|---|---|
+| `opus` | `claude-opus-5-5` | `high` | `xhigh` |
+| `sonnet` | `claude-sonnet-5-5` | `medium` | `high` |
+| `haiku` | `claude-haiku-5-5` | `medium` | `high` |
+
+- Implementer effort: task `effort:` if set, else `high` when `triage: true`, else the table.
+- Each implementer retry runs one level higher than the previous run, up to the cap; an effort already above the cap stays.
+- Reviewer: always `sonnet`, effort `high`, also in a review-only retry.
+- Commands pass the pinned id, never the alias. A new version is a change to `MODEL_IDS`.
+- Caps per agent run: implementer 80 turns and 4 USD, reviewer 25 turns and 1 USD. The USD value is the client's estimate at list price, not the subscription quota.
+
+## Operational concerns
+| Concern | How it is handled | Status |
+|---|---|---|
+| Model per task | task field `model` | Done |
+| Effort | default by role, task field `effort`, raised on retries | Done |
+| Pinned model versions | `MODEL_IDS` | Done |
+| Fresh context per task | one `claude -p` process per agent run | Done |
+| Retries and stuck detection | 3 attempts; a retry without changes stops early | Done |
+| Timeout | 45 minutes per agent run | Done |
+| Turn and spend caps per agent | `--max-turns`, `--max-budget-usd` | Done |
+| Usage limit of the plan | pause when the limit is reached | Planned (C-004) |
+| Per-run cap | limit what one `run.py` call uses | Planned (C-004) |
+| Metrics | usage of each agent run | Planned (C-004) |
+| Permission denials | report denied tool calls | Planned (C-004) |
+| Findings inbox and triage | `backlog/inbox.jsonl`, triage task per epic | Done |
+| Context size checks | gate check | Planned (C-005) |
+| Secret scan | gate check | Planned (C-005) |
+| Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
+| Notifications | the owner reads the output of `run.py` | Not handled |
 
 ## Skills (`.claude/skills/`, created in E01)
 - `new-slice` — scaffold a feature folder from the golden slice.

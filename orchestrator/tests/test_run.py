@@ -51,6 +51,7 @@ class RunTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.prompts = []
         self.review_prompts = []
+        self.efforts = []
         self.gate_runs = 0
         self.write("src/old.txt", "old")
         self.write("other.txt", "other")
@@ -80,7 +81,8 @@ class RunTests(unittest.TestCase):
         """Run with a fake agent that performs one action per attempt, a fake gate and a fake reviewer."""
         actions, gates, reviews = iter(actions), iter(gates), iter(reviews)
 
-        def agent(_, prompt):
+        def agent(task, prompt):
+            self.efforts.append(task.effort)
             self.prompts.append(prompt)
             return next(actions)() or AgentResult(True, NO_FINDINGS)
 
@@ -172,6 +174,18 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(self.prompts), 1)
         self.assertEqual(self.gate_runs, 1)
         self.assertEqual(self.statuses(), ["done", "todo"])
+
+    def test_should_raise_effort_when_implementer_retries(self):
+        _, output = self.run_main(self.edits(), [RED] * 3)
+        self.assertEqual(self.efforts, ["medium", "high", "high"])
+        self.assertIn("X-1: attempt 1 of 3 (claude-haiku-5-5, effort medium)", output)
+        self.assertIn("X-1: attempt 2 of 3 (claude-haiku-5-5, effort high)", output)
+
+    def test_should_not_count_review_only_attempt_when_raising_effort(self):
+        code, output = self.run_main(self.edits()[:2], [GREEN] * 2, ["unreadable", REJECTED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.efforts, ["medium", "high"])
+        self.assertIn("X-1: attempt 2 of 3 (claude-sonnet-5-5, effort high)", output)
 
     def test_should_block_task_when_every_answer_is_invalid(self):
         code, _ = self.run_main([self.edit()], [GREEN], ["approved"] * 3)

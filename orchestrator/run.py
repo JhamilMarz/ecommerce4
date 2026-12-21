@@ -4,6 +4,7 @@ Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID]
 """
 
 import argparse
+import dataclasses
 import json
 import os
 import shutil
@@ -195,11 +196,20 @@ def complete(
     failure = None
     report = ""
     review_only = False
+    runs = 0  # Of the implementer; a review-only attempt does not raise its effort.
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        print(f"{task.id}: attempt {attempt} of {MAX_ATTEMPTS} ({task.model})", flush=True)
+        if review_only:
+            model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
+        else:
+            model, effort = task.model, agents.implementer_effort(task, runs)
+        label = f"{agents.MODEL_IDS[model]}, effort {effort}"
+        print(f"{task.id}: attempt {attempt} of {MAX_ATTEMPTS} ({label})", flush=True)
         if not review_only:
             previous, before = failure, full_diff(root)
-            problem, report = _implement(task, agent, feedback, head, root, attempt)
+            runs += 1
+            # The agent reads the effort from the task.
+            current = dataclasses.replace(task, effort=effort)
+            problem, report = _implement(current, agent, feedback, head, root, attempt)
             if problem:
                 return problem
             _collect(findings, "implementer", agents.parse_followups(report))

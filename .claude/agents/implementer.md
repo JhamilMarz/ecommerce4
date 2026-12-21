@@ -17,7 +17,7 @@ Rules:
 9. If a command is denied, do not look for a way around it; continue without it and report it.
 10. If a previous attempt failed, its changes are still in the working tree. Fix the reported problem instead of starting again. If you cannot fix it, change nothing and give the exact manual fix in the result: that stops the retries and reaches the owner. Undo changes outside `Allowed paths` with `git restore <path>`, or `rm <path>` for new files.
 
-Finish with a short result: what changed, decisions taken, and files read outside `Context` and why. Do not write it to a file.
+Finish with a short result: what changed, decisions taken, and files read outside `Context` and why. At most 10 lines before the `followups` block; anything worth keeping goes into `followups`. Do not write it to a file.
 
 End the result with a `followups` block: everything someone should still act on. It is stored for triage; what is only in the text above it is lost. One entry per finding, understandable without this task:
 
