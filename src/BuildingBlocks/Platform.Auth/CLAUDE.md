@@ -20,8 +20,16 @@ app.MapModules();
 - Every endpoint requires an authenticated user unless it calls `.AllowAnonymous()` (fallback policy).
 - 401: Problem Details `GENERAL.UNAUTHORIZED` + `WWW-Authenticate: Bearer ...`. 403 (any denied policy): `GENERAL.FORBIDDEN`.
 
+### Current user
+Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw claims. Claims are read once per request.
+- `IsAuthenticated`, `UserId` (`sub`), `Tenant` (`CurrentTenant(Key, Id)` or null), `RoleIds` (tenant role ids of `roles`), `Locale`, `TimeZone` (`zoneinfo`), `IsPlatformAdmin`.
+- Anonymous: `IsAuthenticated == false`, `UserId == Guid.Empty`, no tenant, no roles, null strings.
+- No tenant (null): zero or several organizations, malformed JSON, key outside `[a-z0-9_]{3,30}`, missing/invalid id. Logged once per request at `Warning` with the user id only (not for platform admins, who have no tenant by design).
+- `IsPlatformAdmin` only from `realm_access.roles` containing `platform-admin`; `roles` never grants it.
+- A token whose `sub` is not a Guid is rejected: 401 `GENERAL.UNAUTHORIZED`.
+
 ## Not here
-- Current user/tenant accessors (E03-T003), permissions and `RequirePermission` (E03-T005/T006), service-to-service tokens (E09), Keycloak realm setup (E04).
+- Permissions and `RequirePermission` (E03-T005/T006), service-to-service tokens (E09), Keycloak realm setup (E04).
 - Logging tokens or claim values: never.
 
 ## Test

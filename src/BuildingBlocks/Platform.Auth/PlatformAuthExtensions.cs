@@ -27,6 +27,9 @@ public static class PlatformAuthExtensions
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<PlatformAuthOptions>, PlatformAuthOptionsValidator>());
 
+        services.AddHttpContextAccessor();
+        services.TryAddScoped<ICurrentUser, CurrentUser>();
+
         services.AddSingleton<IConfigureOptions<JwtBearerOptions>, JwtBearerOptionsSetup>();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 

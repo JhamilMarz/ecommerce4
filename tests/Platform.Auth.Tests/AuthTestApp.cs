@@ -62,11 +62,40 @@ internal static class AuthTestApp
         app.MapGet(ClaimsPath, static (ClaimsPrincipal user) => TypedResults.Ok(
             user.Claims.Select(claim => new ClaimDto(claim.Type, claim.Value)).ToArray()));
         app.MapGet(AnonymousPath, static () => TypedResults.Ok("anonymous")).AllowAnonymous();
+        app.MapGet(MePath, static (ICurrentUser user) => TypedResults.Ok(MeDto.From(user)));
+        app.MapGet(AnonymousMePath, static (ICurrentUser user) => TypedResults.Ok(MeDto.From(user))).AllowAnonymous();
         app.MapGet(ForbiddenPath, static () => TypedResults.Ok("never")).RequireAuthorization("never");
 
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
     }
 
+    /// <summary>Returns <see cref="ICurrentUser"/> as seen by a handler.</summary>
+    public const string MePath = "/me";
+
+    /// <summary>Same as <see cref="MePath"/> but open to anonymous callers.</summary>
+    public const string AnonymousMePath = "/anonymous-me";
+
     internal sealed record ClaimDto(string Type, string Value);
+
+    internal sealed record TenantDto(string Key, Guid Id);
+
+    internal sealed record MeDto(
+        bool IsAuthenticated,
+        Guid UserId,
+        TenantDto? Tenant,
+        Guid[] RoleIds,
+        string? Locale,
+        string? TimeZone,
+        bool IsPlatformAdmin)
+    {
+        public static MeDto From(ICurrentUser user) => new(
+            user.IsAuthenticated,
+            user.UserId,
+            user.Tenant is null ? null : new TenantDto(user.Tenant.Key, user.Tenant.Id),
+            [.. user.RoleIds],
+            user.Locale,
+            user.TimeZone,
+            user.IsPlatformAdmin);
+    }
 }

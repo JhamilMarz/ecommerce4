@@ -32,7 +32,22 @@ internal sealed class JwtBearerOptionsSetup(IOptions<PlatformAuthOptions> auth, 
         options.TokenValidationParameters.NameClaimType = "sub";
         options.TokenValidationParameters.ClockSkew = ClockSkew;
 
-        options.Events = new JwtBearerEvents { OnChallenge = AuthProblems.WriteChallengeAsync };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = RequireGuidSubject,
+            OnChallenge = AuthProblems.WriteChallengeAsync,
+        };
+    }
+
+    // A token whose sub is not a Guid is not ours: fail it so the challenge answers 401 GENERAL.UNAUTHORIZED.
+    private static Task RequireGuidSubject(TokenValidatedContext context)
+    {
+        if (!Guid.TryParse(context.Principal?.FindFirst("sub")?.Value, out _))
+        {
+            context.Fail("Invalid subject");
+        }
+
+        return Task.CompletedTask;
     }
 
     public void Configure(JwtBearerOptions options) => Configure(Options.DefaultName, options);
