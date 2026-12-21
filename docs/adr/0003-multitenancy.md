@@ -11,6 +11,7 @@ SaaS, ~1000 tenants expected, a user belongs to one tenant. Owner prefers schema
 - One EF Core model per DbContext with unqualified tables; a `DbConnectionInterceptor` runs `SET search_path TO t_<key>` on connection open. Npgsql resets session state on return to the pool.
 - **Never** use per-tenant connection strings (would create ~1000 pools) nor per-tenant EF models (memory).
 - Tenant resolved from the `organization` claim; tenant→schema mapping cached in memory.
+- **Tenant id = Keycloak organization id** (added 2026-12-21). The Tenants module creates the organization first and stores its id as the tenant id; the organization alias is the tenant key. The organization membership mapper adds the id, so the claim is `{"<key>": {"id": "<uuid>"}}` and services get key and id without a lookup.
 - Provisioning: lazy on first request of a tenant + background runner that migrates every tenant schema, tracking versions in `public.tenant_schema_versions`. Migrations idempotent, resumable, expand/contract.
 
 ## Consequences

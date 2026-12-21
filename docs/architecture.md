@@ -76,7 +76,7 @@ SPA ─ Bearer JWT ───────► products-api
         └ permissions = token `roles` → role→permissions map of the tenant
              (HybridCache in memory, TTL 5 min; miss → 1 call to platform /internal)
 ```
-- Token claims: `sub`, `organization` (tenant), `roles` (tenant role ids), `locale`, `zoneinfo`. **No permission list in the token.**
+- Token claims: `sub` (user id), `organization` (`{"<tenant key>": {"id": "<tenant id>"}}`, ADR-0003), `roles` (tenant role ids), `locale`, `zoneinfo`. **No permission list in the token.**
 - Access module is the source of truth for role assignments and syncs them to a Keycloak user attribute mapped into `roles`.
 - Changes become effective within the access token lifetime (5 min) + cache TTL (5 min).
 - Service-to-service: Keycloak client credentials, token cached until shortly before expiry, `/internal/*` endpoints only.
