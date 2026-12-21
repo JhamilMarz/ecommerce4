@@ -9,6 +9,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Platform.Web.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../Platform.SharedKernel/Platform.SharedKernel.csproj" />
   </ItemGroup>
 </Project>

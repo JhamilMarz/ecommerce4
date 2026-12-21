@@ -3,6 +3,7 @@ using Mediator;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Platform.Web.ErrorLog;
 using Platform.Web.Logging;
 using Platform.Web.Messaging;
 using Platform.Web.Problems;
@@ -18,8 +19,8 @@ public static class PlatformWebExtensions
     private const string RequestActivityName = "Platform.Web.Request";
 
     /// <summary>
-    /// Registers the platform web services (logging, Problem Details, <see cref="TimeProvider"/>, Mediator
-    /// pipeline behaviors). The host itself calls the generated <c>AddMediator</c>, with scoped lifetime.
+    /// Registers the platform web services (logging, Problem Details, error log, <see cref="TimeProvider"/>,
+    /// Mediator pipeline behaviors). The host itself calls the generated <c>AddMediator</c>, with scoped lifetime.
     /// </summary>
     public static IServiceCollection AddPlatformWeb(this IServiceCollection services)
     {
@@ -29,6 +30,7 @@ public static class PlatformWebExtensions
         services.AddPlatformLogging();
         services.AddProblemDetails(options => options.CustomizeProblemDetails = ProblemDetailsEnricher.Enrich);
         services.AddExceptionHandler<GlobalExceptionHandler>();
+        services.AddPlatformErrorLog();
 
         // Registration order is execution order: logging is outermost, so it also sees validation failures.
         services.TryAddEnumerable(
