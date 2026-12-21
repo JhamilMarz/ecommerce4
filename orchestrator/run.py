@@ -1,11 +1,10 @@
 """Run backlog tasks with agents, one at a time. Design: docs/agent-workflow.md.
 
-Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID]
+Usage: python3 orchestrator/run.py [--dry-run | --once]
 """
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,11 +22,6 @@ from gate import GateResult
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 MAX_ATTEMPTS = 3  # The first attempt and at most 2 retries.
 
-# Claude Code denies agent writes to `.claude/`. The implementer writes the new file version here instead,
-# and the owner applies it with `--approve`.
-PROTECTED = ".claude/"
-PROPOSAL = "backlog/proposal/"
-
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
 
@@ -40,7 +34,6 @@ class Failure(NamedTuple):
     step: str
     output: str
     attempts: int
-    report: str = ""  # The last answer of the implementer; it often says what the owner must do.
 
 
 def _git(root: Path, *arguments: str, index: Path | None = None) -> str:
@@ -63,27 +56,14 @@ def changed_files(root: Path) -> list[str]:
     return sorted(entry[3:] for entry in status.split("\0") if entry)
 
 
-def _proposals(root: Path) -> dict[str, Path]:
-    """Return the proposed files by the `.claude/` path they replace."""
-    return {
-        PROTECTED + path.removeprefix(PROPOSAL): root / path
-        for path in changed_files(root)
-        if path.startswith(PROPOSAL) and (root / path).is_file() and not (root / path).is_symlink()
-    }
-
-
-def full_diff(root: Path, *paths: str) -> str:
-    """Return the diff between HEAD and the working tree, including new files; proposals show as applied."""
+def full_diff(root: Path) -> str:
+    """Return the diff between HEAD and the working tree, including new files."""
     # A temporary index: staged changes would break `git restore <path>` for the implementer.
     with tempfile.TemporaryDirectory() as directory:
         index = Path(directory) / "index"
         _git(root, "read-tree", "HEAD", index=index)
         _git(root, "add", "--all", index=index)
-        for target, proposal in _proposals(root).items():
-            blob = _git(root, "hash-object", "-w", "--", str(proposal)).strip()
-            _git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{target}", index=index)
-            _git(root, "update-index", "--force-remove", "--", str(proposal.relative_to(root)), index=index)
-        return _git(root, "diff", "--cached", "--no-color", "--no-ext-diff", "HEAD", "--", *paths, index=index)
+        return _git(root, "diff", "--cached", "--no-color", "--no-ext-diff", "HEAD", index=index)
 
 
 def _read(path: Path) -> bytes | None:
@@ -93,11 +73,8 @@ def _read(path: Path) -> bytes | None:
 def _path_violations(task: Task, root: Path, index: bytes) -> list[str]:
     """Return changed files outside `Allowed paths`; undo changes to the index, which holds the task status."""
     index_name = f"backlog/{backlog.INDEX_NAME}"
-    targets = {str(proposal.relative_to(root)): target for target, proposal in _proposals(root).items()}
     violations = [
-        path
-        for path in changed_files(root)
-        if path != index_name and not backlog.is_allowed(targets.get(path, path), task.allowed_paths)
+        path for path in changed_files(root) if path != index_name and not backlog.is_allowed(path, task.allowed_paths)
     ]
     if _read(root / index_name) != index and not backlog.is_allowed(index_name, task.allowed_paths):
         (root / index_name).write_bytes(index)
@@ -111,17 +88,15 @@ def _limit(lines: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _implement(
-    task: Task, agent: Agent, feedback: str | None, head: str, root: Path, attempt: int
-) -> tuple[Failure | None, str]:
-    """Run the implementer once and return its answer; a failure here needs the owner."""
+def _implement(task: Task, agent: Agent, feedback: str | None, head: str, root: Path, attempt: int) -> Failure | None:
+    """Run the implementer once; a failure here needs the owner."""
     result = agent(task, agents.build_prompt(task, feedback))
     if not result.completed:
-        return Failure("agent", result.output, attempt), ""
+        return Failure("agent", result.output, attempt)
     print(result.output, flush=True)
     if _git(root, "rev-parse", "HEAD") != head:
-        return Failure("agent", f"The agent changed HEAD, which was {head.strip()}", attempt, result.output), ""
-    return None, result.output
+        return Failure("agent", f"The agent changed HEAD, which was {head.strip()}", attempt)
+    return None
 
 
 def _check(task: Task, run_gate: Gate, index: bytes, root: Path, attempt: int) -> Failure | None:
@@ -134,37 +109,23 @@ def _check(task: Task, run_gate: Gate, index: bytes, root: Path, attempt: int) -
 
 
 def complete(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> Failure | None:
-    """Repeat implementer, gate and review until all pass; return the last failure when they do not.
-
-    A retry that changes nothing ends the loop: another one would fail in the same way.
-    """
+    """Repeat implementer, gate and review until all pass; return the last failure when they do not."""
     index = (root / "backlog" / backlog.INDEX_NAME).read_bytes()
     head = _git(root, "rev-parse", "HEAD")
     feedback = None
     failure = None
-    report = ""
     review_only = False
     for attempt in range(1, MAX_ATTEMPTS + 1):
         print(f"{task.id}: attempt {attempt} of {MAX_ATTEMPTS} ({task.model})", flush=True)
         if not review_only:
-            previous, before = failure, full_diff(root)
-            problem, report = _implement(task, agent, feedback, head, root, attempt)
-            if problem:
-                return problem
-            stuck = previous is not None and full_diff(root) == before
-            if stuck and previous.step == "review":
-                print(f"{task.id}: the retry changed nothing, stopping", flush=True)
-                return previous._replace(attempts=attempt, report=report)
-            # A gate failure can be flaky, so the gate runs again even without changes.
+            if failure := _implement(task, agent, feedback, head, root, attempt):
+                return failure
             failure = _check(task, run_gate, index, root, attempt)
-            if failure and stuck:
-                print(f"{task.id}: the retry changed nothing, stopping", flush=True)
-                return failure._replace(report=report)
 
         if review_only or failure is None:
             result = reviewer(task, agents.build_review_prompt(task, full_diff(root)))
             if not result.completed:
-                return Failure("reviewer", result.output, attempt, report)
+                return Failure("reviewer", result.output, attempt)
             review = agents.parse_review(result.output)
             if review and review.approved:
                 print(f"{task.id}: approved", flush=True)
@@ -179,7 +140,7 @@ def complete(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
 
         feedback = f"Step: {failure.step}\n\n~~~\n{failure.output}\n~~~"
         print(f"{task.id}: failed at {failure.step}\n{failure.output}", flush=True)
-    return failure._replace(report=report)
+    return failure
 
 
 def commit_message(task: Task) -> str:
@@ -207,80 +168,31 @@ def _commit(task: Task, root: Path) -> Failure | None:
 def _block(task: Task, failure: Failure, root: Path) -> None:
     """Record the failure for the owner; the changes stay in the working tree."""
     report = root / "backlog" / f"{task.id}.failure.md"
-    text = f"# {task.id} failed\n\n- Step: {failure.step}\n- Attempts: {failure.attempts}\n"
-    text += f"\n~~~\n{failure.output}\n~~~\n"
-    if failure.report:
-        text += f"\n## Last answer of the implementer\n\n{failure.report}\n"
-    report.write_text(text, encoding="utf-8")
+    report.write_text(
+        f"# {task.id} failed\n\n- Step: {failure.step}\n- Attempts: {failure.attempts}\n\n~~~\n{failure.output}\n~~~\n",
+        encoding="utf-8",
+    )
     backlog.set_status(task.id, "blocked", root / "backlog")
     print(f"{task.id}: blocked at {failure.step}, see {report.relative_to(root)}")
 
 
 def _print_summary(root: Path) -> None:
     entries = backlog.load_index(root / "backlog")
-    labels = {
-        "done": "Done",
-        "approval": "Needs approval",
-        "blocked": "Blocked",
-        "doing": "In progress",
-        "todo": "Waiting",
-    }
-    for status, label in labels.items():
+    for status, label in (("done", "Done"), ("blocked", "Blocked"), ("doing", "In progress"), ("todo", "Waiting")):
         ids = [entry["id"] for entry in entries if entry["status"] == status]
         print(f"{label} ({len(ids)}): {', '.join(ids) or '-'}")
 
 
 def _run_task(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> bool:
     backlog.set_status(task.id, "doing", root / "backlog")
-    failure = complete(task, agent, reviewer, run_gate, root)
-    if failure is None and _proposals(root):
-        backlog.set_status(task.id, "approval", root / "backlog")
-        print(f"{task.id}: needs your approval, run: python3 orchestrator/run.py --approve {task.id}")
-        return False
-    failure = failure or _commit(task, root)
+    failure = complete(task, agent, reviewer, run_gate, root) or _commit(task, root)
     if failure:
         _block(task, failure, root)
     return failure is None
 
 
-def _confirm(question: str) -> bool:
-    try:
-        return input(question).strip().lower() in ("y", "yes")
-    except EOFError:
-        return False
-
-
-def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], bool]) -> int:
-    """Show the proposed `.claude/` changes; when the owner accepts, apply them, run the gate and commit."""
-    directory = root / "backlog"
-    entry = next((entry for entry in backlog.load_index(directory) if entry["id"] == task_id), None)
-    if entry is None or entry["status"] != "approval":
-        raise OrchestratorError(f"{task_id} does not need approval")
-    task = backlog.load_task(directory / entry["file"])
-    print(full_diff(root, PROTECTED), flush=True)
-    print("All changed files:", *changed_files(root), sep="\n  ", flush=True)
-    if not confirm(f"Apply these changes and commit {task_id}? [y/N] "):
-        print(f"Nothing changed. Edit {PROPOSAL} if needed and approve again.")
-        return 1
-
-    index = (directory / backlog.INDEX_NAME).read_bytes()
-    if violations := _path_violations(task, root, index):
-        raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
-    for target, proposal in _proposals(root).items():
-        (root / target).parent.mkdir(parents=True, exist_ok=True)
-        (root / target).write_bytes(proposal.read_bytes())
-    result = run_gate()
-    if not result.passed:
-        raise OrchestratorError(f"gate: {result.step}; fix it and approve again\n{result.output}")
-    shutil.rmtree(root / PROPOSAL, ignore_errors=True)
-    if failure := _commit(task, root):
-        backlog.set_status(task_id, "approval", directory)
-        raise OrchestratorError(f"{failure.output}; fix it and approve again")
-    return 0
-
-
 def run(agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, dry_run: bool, once: bool) -> int:
-    """Run ready tasks in order; stop at the first one that needs the owner and keep its changes."""
+    """Run ready tasks in order; stop at the first blocked one, whose changes stay in the working tree."""
     succeeded = True
     while succeeded:
         # Checked before every task, because a task may change the backlog.
@@ -310,17 +222,13 @@ def main(
     reviewer: Agent = agents.run_reviewer,
     run_gate: Gate = gate.run_gate,
     root: Path = REPOSITORY_ROOT,
-    confirm: Callable[[str], bool] = _confirm,
 ) -> int:
     parser = argparse.ArgumentParser(description="Run backlog tasks with agents, one at a time.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dry-run", action="store_true", help="print the next task and its prompt, call no agent")
     modes.add_argument("--once", action="store_true", help="stop after one task")
-    modes.add_argument("--approve", metavar="ID", help="review and apply the `.claude/` changes a task proposes")
     options = parser.parse_args(arguments)
     try:
-        if options.approve:
-            return approve(options.approve, run_gate, root, confirm)
         return run(agent, reviewer, run_gate, root, options.dry_run, options.once)
     except (OrchestratorError, backlog.BacklogError) as error:
         print(f"Error: {error}", file=sys.stderr)

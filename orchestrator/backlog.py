@@ -14,7 +14,7 @@ from pathlib import Path
 
 BACKLOG = Path(__file__).resolve().parent.parent / "backlog"
 INDEX_NAME = "index.json"
-STATUSES = ("todo", "doing", "approval", "done", "blocked")
+STATUSES = ("todo", "doing", "done", "blocked")
 MODELS = ("opus", "sonnet", "haiku")
 REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
 REQUIRED_SECTIONS = ("Goal", "Context", "Allowed paths", "Acceptance criteria", "Verification", "Out of scope")

@@ -16,7 +16,6 @@ More context → more errors and more tokens. Development is done by agents in s
 - **Hard boundaries between repos** in Stage B (ADR-0009): product agents see `PLATFORM.md`, not platform source.
 - **Frontend via contract**: Angular repo consumes generated OpenAPI client; frontend agents never read backend code.
 - Orchestrator: Python stdlib, serial, ≤ 2 retries, stops and writes `<id>.failure.md` on failure.
-- **Owner approval for agent instructions**: agents never write to `.claude/`. They propose the change, the reviewer checks it and the owner applies it with `run.py --approve`.
 
 ## Consequences
 - + Lower token use, fewer hallucinated structures, predictable diffs.

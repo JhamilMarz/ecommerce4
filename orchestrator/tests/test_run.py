@@ -73,7 +73,7 @@ class RunTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "commit")
 
-    def run_main(self, actions=(), gates=(), reviews=(), arguments=("--once",), confirm=lambda _: False):
+    def run_main(self, actions=(), gates=(), reviews=(), arguments=("--once",)):
         """Run with a fake agent that performs one action per attempt, a fake gate and a fake reviewer."""
         actions, gates, reviews = iter(actions), iter(gates), iter(reviews)
 
@@ -92,15 +92,11 @@ class RunTests(unittest.TestCase):
 
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = run.main(list(arguments), agent, reviewer, run_gate, self.root, confirm)
+            code = run.main(list(arguments), agent, reviewer, run_gate, self.root)
         return code, output.getvalue()
 
     def edit(self, name="src/new.txt", text="new"):
         return lambda: self.write(name, text)
-
-    def edits(self, name="src/new.txt"):
-        """Three attempts with different content, so that none counts as a retry without changes."""
-        return [self.edit(name, f"version {number}") for number in range(3)]
 
     def statuses(self):
         index = json.loads((self.root / "backlog/index.json").read_text(encoding="utf-8"))
@@ -151,7 +147,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.git("show", "HEAD:src/new.txt"), "fixed")
 
     def test_should_block_task_when_rejections_are_exhausted(self):
-        code, _ = self.run_main(self.edits(), [GREEN] * 3, [REJECTED] * 3)
+        code, _ = self.run_main([self.edit()] * 3, [GREEN] * 3, [REJECTED] * 3)
         self.assertEqual(code, 1)
         self.assert_blocked("review", 3)
         self.assertIn("- no test", self.report())
@@ -159,7 +155,7 @@ class RunTests(unittest.TestCase):
         self.assertTrue((self.root / "src/new.txt").exists())
 
     def test_should_share_retry_budget_when_gate_and_review_fail(self):
-        code, _ = self.run_main(self.edits(), [RED, GREEN, GREEN], [REJECTED] * 2)
+        code, _ = self.run_main([self.edit()] * 3, [RED, GREEN, GREEN], [REJECTED] * 2)
         self.assertEqual(code, 1)
         self.assert_blocked("review", 3)
 
@@ -200,13 +196,13 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.statuses(), ["done", "done"])
         subjects = self.git("log", "--format=%s").splitlines()
         self.assertEqual(subjects, ["feat(x): title of X-2 [X-2]", "feat(x): title of X-1 [X-1]", "commit"])
-        self.assertIn("No task is ready\nDone (2): X-1, X-2\nNeeds approval (0): -\nBlocked (0): -\n", output)
+        self.assertIn("No task is ready\nDone (2): X-1, X-2\nBlocked (0): -\n", output)
 
     def test_should_stop_with_summary_when_task_is_blocked(self):
-        code, output = self.run_main(self.edits(), [RED] * 3, [], [])
+        code, output = self.run_main([self.edit()] * 3, [RED] * 3, [], [])
         self.assertEqual(code, 1)
         self.assert_blocked("gate: tests", 3)
-        self.assertIn("Done (0): -\nNeeds approval (0): -\nBlocked (1): X-1\nIn progress (0): -\nWaiting (1): X-2\n", output)
+        self.assertIn("Done (0): -\nBlocked (1): X-1\nIn progress (0): -\nWaiting (1): X-2\n", output)
 
     def test_should_keep_first_letter_when_title_starts_with_acronym(self):
         self.write("backlog/X-1.md", TASK.format(id="X-1").replace("Title of X-1", "CI workflow"))
@@ -222,7 +218,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("Failed T.Should_Work", self.prompts[1])
 
     def test_should_block_task_when_retries_are_exhausted(self):
-        code, _ = self.run_main(self.edits(), [RED] * 3)
+        code, _ = self.run_main([self.edit()] * 3, [RED] * 3)
         self.assertEqual(code, 1)
         self.assert_blocked("gate: tests", 3)
         self.assertIn("Failed T.Should_Work", self.report())
@@ -246,7 +242,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("\nfolder/untracked.txt\n", self.prompts[2])
 
     def test_should_block_task_when_every_attempt_violates_paths(self):
-        code, _ = self.run_main(self.edits("other.txt"))
+        code, _ = self.run_main([self.edit("other.txt")] * 3)
         self.assertEqual(code, 1)
         self.assertEqual(self.gate_runs, 0)
         self.assert_blocked("allowed paths", 3)
@@ -299,88 +295,6 @@ class RunTests(unittest.TestCase):
         self.assertIn("## Allowed paths\n- src/**", output)
         self.assertEqual(self.prompts, [])
         self.assertEqual(self.statuses(), ["todo", "todo"])
-
-    def test_should_stop_early_when_retry_after_review_changes_nothing(self):
-        answers = iter(["first answer", "replace A with B"])
-
-        def act():
-            self.write("src/new.txt", "same")
-            return AgentResult(True, next(answers))
-
-        code, _ = self.run_main([act, act], [GREEN], [REJECTED])
-        self.assertEqual(code, 1)
-        self.assert_blocked("review", 2)
-        self.assertEqual(self.gate_runs, 1)
-        self.assertIn("## Last answer of the implementer\n\nreplace A with B\n", self.report())
-
-    def test_should_run_gate_again_when_retry_after_gate_changes_nothing(self):
-        code, _ = self.run_main([self.edit()] * 2, [RED, GREEN], [APPROVED])
-        self.assertEqual(code, 0)
-
-    def test_should_stop_early_when_gate_fails_again_without_changes(self):
-        code, _ = self.run_main([self.edit()] * 2, [RED] * 2)
-        self.assertEqual(code, 1)
-        self.assert_blocked("gate: tests", 2)
-
-    def propose(self):
-        """Run a task that changes a file and proposes a `.claude/` change, up to the approval."""
-        self.write(".claude/skills/a.md", "old skill\n")
-        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("- src/**", "- src/**\n- .claude/skills/**"))
-        self.commit()
-
-        def act():
-            self.write("src/new.txt", "new")
-            self.write("backlog/proposal/skills/a.md", "new skill\n")
-
-        return self.run_main([act], [GREEN], [APPROVED], [])
-
-    def test_should_wait_for_approval_when_task_proposes_protected_change(self):
-        code, output = self.propose()
-        self.assertEqual(code, 1)
-        self.assertEqual(self.statuses(), ["approval", "todo"])
-        self.assertIn("--approve X-1", output)
-        self.assertIn("+++ b/.claude/skills/a.md", self.review_prompts[0])
-        self.assertIn("-old skill\n+new skill", self.review_prompts[0])
-        self.assertNotIn("backlog/proposal", self.review_prompts[0].partition("# Diff")[2])
-        self.assertEqual((self.root / ".claude/skills/a.md").read_text(), "old skill\n")
-
-    def test_should_apply_and_commit_when_owner_approves(self):
-        self.propose()
-        code, output = self.run_main(gates=[GREEN], arguments=["--approve", "X-1"], confirm=lambda _: True)
-        self.assertEqual(code, 0)
-        self.assertIn("+new skill", output)
-        self.assertEqual(self.statuses(), ["done", "todo"])
-        changes = self.git("show", "--format=", "--name-only", "HEAD").splitlines()
-        self.assertEqual(changes, [".claude/skills/a.md", "backlog/index.json", "src/new.txt"])
-        self.assertEqual(self.git("status", "--porcelain"), "")
-
-    def test_should_change_nothing_when_owner_declines(self):
-        self.propose()
-        before = self.git("status", "--porcelain")
-        code, _ = self.run_main(arguments=["--approve", "X-1"])
-        self.assertEqual(code, 1)
-        self.assertEqual(self.git("status", "--porcelain"), before)
-        self.assertEqual((self.root / ".claude/skills/a.md").read_text(), "old skill\n")
-
-    def test_should_allow_another_approval_when_gate_fails(self):
-        self.propose()
-        arguments = ["--approve", "X-1"]
-        code, output = self.run_main(gates=[RED], arguments=arguments, confirm=lambda _: True)
-        self.assertEqual(code, 1)
-        self.assertIn("Failed T.Should_Work", output)
-        self.assertEqual(self.statuses(), ["approval", "todo"])
-        code, _ = self.run_main(gates=[GREEN], arguments=arguments, confirm=lambda _: True)
-        self.assertEqual(code, 0)
-
-    def test_should_refuse_approval_when_task_does_not_wait_for_it(self):
-        code, output = self.run_main(arguments=["--approve", "X-1"], confirm=lambda _: True)
-        self.assertEqual(code, 1)
-        self.assertIn("X-1 does not need approval", output)
-
-    def test_should_fail_attempt_when_proposal_is_not_allowed(self):
-        code, _ = self.run_main(self.edits("backlog/proposal/settings.json"))
-        self.assertEqual(code, 1)
-        self.assert_blocked("allowed paths", 3)
 
 
 if __name__ == "__main__":

@@ -20,8 +20,7 @@ MAX_FAILURE_LINES = 20
 
 IMPLEMENTER_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "Skill")
 # Edit and Write are not listed: `acceptEdits` allows them, but only inside the repository.
-# Claude Code still denies writes to `.claude/`, and allow rules do not change that: the implementer
-# proposes those files in `backlog/proposal/` and the owner applies them with `run.py --approve`.
+# Claude Code still denies writes to `.claude/`, and allow rules do not change that.
 IMPLEMENTER_ALLOWED = (
     "Read",
     "Glob",
