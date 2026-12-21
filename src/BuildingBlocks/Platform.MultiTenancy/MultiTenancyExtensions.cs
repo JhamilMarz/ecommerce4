@@ -10,8 +10,9 @@ namespace Platform.MultiTenancy;
 public static class MultiTenancyExtensions
 {
     /// <summary>
-    /// Registers the scoped <see cref="ITenantContext"/>. Call after <c>AddPlatformAuth</c> so requests get the tenant
-    /// of the token; without it, only explicitly set tenants exist.
+    /// Registers the scoped <see cref="ITenantContext"/> and the singleton <see cref="ITenantSchemaMigrator"/> (plus
+    /// <see cref="TimeProvider.System"/> when no <see cref="TimeProvider"/> is registered). Call after
+    /// <c>AddPlatformAuth</c> so requests get the tenant of the token; without it, only explicitly set tenants exist.
     /// </summary>
     public static IServiceCollection AddPlatformMultiTenancy(this IServiceCollection services)
     {
@@ -19,6 +20,8 @@ public static class MultiTenancyExtensions
 
         services.TryAddScoped<ITenantContext, TenantContext>();
         services.TryAddScoped<TenantSearchPathInterceptor>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ITenantSchemaMigrator, TenantSchemaMigrator>();
         return services;
     }
 

@@ -12,23 +12,29 @@ Namespace `Platform.MultiTenancy`.
 - `services.AddPlatformMultiTenancy()`: registers `ITenantContext`. Works without auth (workers): only set tenants exist.
 - `services.AddTenantDbContext<TContext>(connectionString, npgsql?)`: the only way to register a tenant DbContext. Adds `UseNpgsql` + the interceptor and calls `AddPlatformMultiTenancy`. Connection string with `No Reset On Close` or `Multiplexing` → `ArgumentException`.
 - `scopeFactory.CreateTenantScope(tenant)`: `AsyncServiceScope` with the tenant set; background work, no `HttpContext`. Dispose it.
+- `ITenantSchemaMigrator` (singleton, from `AddPlatformMultiTenancy`; adds `TimeProvider.System` if none): `MigrateAsync<TContext>(tenant, ct)` → `true` when it migrated, `false` when up to date.
+  - Up to date (recorded migration ≥ latest of the DbContext, ordinal): one `SELECT`, no lock, no DDL, no EF migrator.
+  - Otherwise, under a session advisory lock per schema (`pg_advisory_lock(1414745393, hashtext(schema))`): creates `public.tenant_schema_versions` (own xact lock), `CREATE SCHEMA IF NOT EXISTS`, `Database.MigrateAsync`, then upserts the version row (`migrated_at` from `TimeProvider`).
+  - A failing migration propagates; the version row stays; the next run resumes. No migrations in `TContext` → `InvalidOperationException`.
+  - `public.tenant_schema_versions` (product DB): `schema_name`, `db_context` (type name), `tenant_id`, `tenant_key`, `last_migration`, `migrated_at`; PK (`schema_name`, `db_context`).
 
 ```csharp
 builder.Services.AddTenantDbContext<ProductsDbContext>(connectionString);
 
 await using var scope = scopeFactory.CreateTenantScope(tenant);   // background job
 var db = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
+await migrator.MigrateAsync<ProductsDbContext>(tenant, ct);       // provisioning / startup runner
 ```
 
 ## Rules
-- Tenant tables are unqualified (no `ToTable(schema)`, no `HasDefaultSchema`). `search_path` is the tenant schema only: `public` never resolves.
+- Tenant tables are unqualified (no `ToTable(schema)`, no `HasDefaultSchema`, no `MigrationsHistoryTable` schema). `search_path` is the tenant schema only: `public` never resolves; tables and `__EFMigrationsHistory` land in the tenant schema.
 - A connection opened without a tenant throws `InvalidOperationException` before it opens: a bug, never a fallback schema.
 - Npgsql resets session state (`DISCARD ALL`) when a connection returns to the pool; never set `No Reset On Close`.
 - Never `AddDbContextPool` for a tenant DbContext: the interceptor is per scope.
 - Connections opened outside EF (`GetDbConnection().Open()`) skip the interceptor; use `Database.OpenConnection()`.
 
 ## Not here
-- Creating and migrating tenant schemas (E03-T008), tenant lifecycle and suspension (E04).
+- When the migrator runs: lazy provisioning (E03-T009), startup runner (E03-T010). Tenant lifecycle, suspension and schema deletion (E04).
 
 ## Test
 `dotnet test tests/Platform.MultiTenancy.Tests` (needs Docker).
