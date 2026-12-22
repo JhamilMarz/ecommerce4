@@ -144,6 +144,73 @@ public sealed class TenantSchemaMigratorTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task MigrateAsync_MigrationFailsAndUnlockFails_CallerGetsMigrationException()
+    {
+        var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
+        var log = new RecordingLoggerProvider();
+        await using var services = BuildServices(connectionString, log);
+        await MigrateToFirstAsync(services, connectionString);
+
+        // The migration kills its own session: the migration fails and the connection is gone for the unlock.
+        await ExecuteAsync(connectionString, """
+            CREATE FUNCTION public.kill_session() RETURNS event_trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM pg_terminate_backend(pg_backend_pid());
+                PERFORM pg_sleep(5);
+            END $$;
+            CREATE EVENT TRIGGER kill_session ON ddl_command_start WHEN TAG IN ('CREATE TABLE')
+                EXECUTE FUNCTION public.kill_session();
+            """);
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(
+            () => Migrator(services).MigrateAsync<NotesDbContext>(_tenant, Cancellation));
+
+        Assert.Equal(PostgresErrorCodes.AdminShutdown, exception.SqlState);
+        var warning = Assert.Single(log.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("t_acme", warning.Message, StringComparison.Ordinal);
+        Assert.Null(warning.Exception);
+    }
+
+    [Fact]
+    public async Task MigrateAsync_MigrationSucceedsAndUnlockFails_Succeeds()
+    {
+        var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
+        var log = new RecordingLoggerProvider();
+        await using var services = BuildServices(connectionString, log);
+        var role = "no_unlock_" + Guid.NewGuid().ToString("N");
+
+        // After the version row is written, the session switches to a role that may not call pg_advisory_unlock.
+        await ExecuteAsync(connectionString, $$"""
+            CREATE ROLE {{role}};
+            REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_unlock(integer, integer) FROM PUBLIC;
+            CREATE FUNCTION public.switch_role() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM set_config('role', '{{role}}', false);
+                RETURN NEW;
+            END $$;
+            CREATE TABLE public.tenant_schema_versions (
+                schema_name text NOT NULL,
+                db_context text NOT NULL,
+                tenant_id uuid NOT NULL,
+                tenant_key text NOT NULL,
+                last_migration text NOT NULL,
+                migrated_at timestamptz NOT NULL,
+                CONSTRAINT pk_tenant_schema_versions PRIMARY KEY (schema_name, db_context)
+            );
+            CREATE TRIGGER switch_role AFTER INSERT ON public.tenant_schema_versions
+                FOR EACH ROW EXECUTE FUNCTION public.switch_role();
+            """);
+
+        var migrated = await Migrator(services).MigrateAsync<NotesDbContext>(_tenant, Cancellation);
+
+        Assert.True(migrated);
+        var warning = Assert.Single(log.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("t_acme", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("PostgresException", warning.Message, StringComparison.Ordinal);
+        Assert.Null(warning.Exception);
+    }
+
+    [Fact]
     public async Task MigrateAsync_RecordedByNewerVersion_SkipsWithoutGoingBack()
     {
         var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
@@ -246,18 +313,24 @@ public sealed class TenantSchemaMigratorTests(PostgresFixture postgres)
     private sealed class RecordingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _categories = new();
+        private readonly ConcurrentQueue<(LogLevel, string, Exception?)> _entries = new();
 
         public IReadOnlyCollection<string> Categories => _categories.ToArray();
 
+        public IReadOnlyCollection<(LogLevel Level, string Message, Exception? Exception)> Entries => _entries.ToArray();
+
         public void Clear() => _categories.Clear();
 
-        public ILogger CreateLogger(string categoryName) => new RecordingLogger(categoryName, _categories);
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(categoryName, _categories, _entries);
 
         public void Dispose()
         {
         }
 
-        private sealed class RecordingLogger(string category, ConcurrentQueue<string> categories) : ILogger
+        private sealed class RecordingLogger(
+            string category,
+            ConcurrentQueue<string> categories,
+            ConcurrentQueue<(LogLevel, string, Exception?)> entries) : ILogger
         {
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => null;
@@ -269,7 +342,11 @@ public sealed class TenantSchemaMigratorTests(PostgresFixture postgres)
                 EventId eventId,
                 TState state,
                 Exception? exception,
-                Func<TState, Exception?, string> formatter) => categories.Enqueue(category);
+                Func<TState, Exception?, string> formatter)
+            {
+                categories.Enqueue(category);
+                entries.Enqueue((logLevel, formatter(state, exception), exception));
+            }
         }
     }
 }

@@ -16,7 +16,9 @@ internal sealed partial class TenantSchemaMigrator(
     ILogger<TenantSchemaMigrator> logger) : ITenantSchemaMigrator
 {
     /// <summary>First key of the two-key advisory lock of a schema; the second key is the hash of the schema name.
-    /// Two-key locks never collide with the one-key (bigint) locks of other code.</summary>
+    /// Two-key locks never collide with the one-key (bigint) locks of other code.
+    /// <c>hashtext</c> is 32 bits, so two different schemas can share a lock key. The effect is only extra waiting:
+    /// their migrations run one after the other instead of in parallel; correctness does not depend on the key.</summary>
     internal const int SchemaLockNamespace = 1414745393;
 
     // Transaction-level lock: CREATE ... IF NOT EXISTS alone can fail with a unique violation when two sessions run
@@ -163,13 +165,25 @@ internal sealed partial class TenantSchemaMigrator(
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task UnlockSchemaAsync(DbConnection connection, string schema)
+    /// <summary>
+    /// Never throws for a broken connection: it would hide the migration exception raised in the same <c>try</c>, and
+    /// PostgreSQL releases the session locks when the session ends anyway.
+    /// </summary>
+    private async Task UnlockSchemaAsync(DbConnection connection, string schema)
     {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT pg_advisory_unlock(@namespace, hashtext(@schema))";
-        AddParameter(command, "namespace", SchemaLockNamespace);
-        AddParameter(command, "schema", schema);
-        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT pg_advisory_unlock(@namespace, hashtext(@schema))";
+            AddParameter(command, "namespace", SchemaLockNamespace);
+            AddParameter(command, "schema", schema);
+            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is DbException or InvalidOperationException or IOException)
+        {
+            // Type only: the message may carry connection or data details.
+            LogUnlockFailed(logger, schema, exception.GetType().Name);
+        }
     }
 
     private static async Task ExecuteInTransactionAsync(DbConnection connection, string sql, CancellationToken cancellationToken)
@@ -203,6 +217,11 @@ internal sealed partial class TenantSchemaMigrator(
         Level = LogLevel.Information,
         Message = "Migrated schema {Schema} of tenant {TenantId} for {DbContext} to {Migration}")]
     private static partial void LogMigrated(ILogger logger, Guid tenantId, string schema, string dbContext, string migration);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Could not release the advisory lock of schema {Schema}: {ExceptionType}")]
+    private static partial void LogUnlockFailed(ILogger logger, string schema, string exceptionType);
 
     private sealed record Target(TenantInfo Tenant, string ContextName, string Latest);
 }
