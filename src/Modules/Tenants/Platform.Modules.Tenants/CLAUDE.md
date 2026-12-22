@@ -1,6 +1,6 @@
 # Platform.Modules.Tenants
 
-Tenant lifecycle (create, suspend) and settings (locale, time zone, local and reference currency). Rules: [docs/architecture.md](../../../../docs/architecture.md) (module anatomy), [ADR-0003](../../../../docs/adr/0003-multitenancy.md), [ADR-0008](../../../../docs/adr/0008-i18n-time-currency.md).
+Tenant lifecycle (create, get, list, suspend, activate) and settings (locale, time zone, local and reference currency). Rules: [docs/architecture.md](../../../../docs/architecture.md) (module anatomy), [ADR-0003](../../../../docs/adr/0003-multitenancy.md), [ADR-0008](../../../../docs/adr/0008-i18n-time-currency.md).
 
 ## Boundaries
 - Owns the tenant record. Not users (Identity), roles or menus (Access), exchange rates (Currencies), tenant schemas (`Platform.MultiTenancy`).
@@ -22,7 +22,7 @@ Features use `Organizations/ITenantOrganizations`, never HTTP. Settings `Platfor
 - Handler tests: `tests/Platform.Modules.Tenants.Tests/Features/CreateTenant` (`TenantsDatabase` fixture).
 - Endpoint tests: `tests/Platform.Host.Tests/Tenants` (`PlatformApi` fixture: real host, `FakeKeycloak`), with the table of invalid fields.
 
-Status changes (`SuspendTenant`, `ActivateTenant`): Keycloak first, then the database, both idempotent.
+Status changes (`SuspendTenant`, `ActivateTenant`; `POST /api/tenants/{id}/suspend|activate`): Keycloak first, then the database, both idempotent. `GET /api/tenants/{id}`: `GetTenant`.
 
 Queries: copy `Features/ListTenants` (paged `GET /api/tenants`: `AsNoTracking`, DTO selected in the query).
 

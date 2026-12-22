@@ -12,7 +12,7 @@ Namespaces: `Platform.SharedKernel`, `Platform.SharedKernel.Results`.
 
 ```csharp
 Result<Guid> Create(string key) =>
-    key == "" ? Error.Validation("TENANT.KEY_REQUIRED", "Key is required") : Guid.NewGuid();
+    key == "taken" ? Error.Conflict("TENANT.KEY_TAKEN", "Tenant key already in use") : Guid.NewGuid();
 
 var result = Result.Failure<Guid>(Error.NotFound("TENANT.NOT_FOUND", "Tenant not found"));
 if (result.IsFailure) { var code = result.Error.Code; }

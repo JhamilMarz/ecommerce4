@@ -20,6 +20,7 @@ Rules every agent and human follows. Rules that can be checked by tools are enfo
 | Permission | `<module>.<resource>.<action>` | `products.items.read` |
 | Error code | `<MODULE>.<ERROR>` upper snake | `TENANT.NOT_FOUND` |
 | Integration event | past tense, in `.Contracts` | `TenantCreated` |
+| Private field (also `static readonly`) | `_camelCase`, required by the build (IDE1006) | `_success` |
 
 ## Vertical slice anatomy
 One folder per feature containing:
@@ -46,6 +47,8 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - Migration files (`**/Migrations/*.cs`) are generated code for analyzers and `dotnet format`; generate them with the local `dotnet ef` tool (`dotnet tool restore`).
 - Tenant DbContexts (schema per tenant): register only with `AddTenantDbContext<T>`, tables unqualified (no `HasDefaultSchema`, no schema in `ToTable`), open connections with `Database.OpenConnection()`, never pool them. See [Platform.MultiTenancy](../src/BuildingBlocks/Platform.MultiTenancy/CLAUDE.md).
 - PostgreSQL advisory lock keys must not repeat. Single objects use a one-key bigint constant; per-object locks use the two-key form `(namespace int, hashtext(name))`. Registry: error log schema `7310034283826852975`, module schema migrations (all modules) `2817640915523378164`, `public.tenant_schema_versions` creation `5482119318840672611`, tenant schemas namespace `1414745393`. Add new keys here.
+- Code that waits for a session advisory lock or runs migrations sets its command timeout explicitly (0 = no limit, cancelled by the stopping token). "Database unavailable" means connecting failed or the connection is no longer open; `NpgsqlException.IsTransient` or `TimeoutException` alone do not say so on an open connection.
+- `CREATE INDEX CONCURRENTLY` is not supported in migrations: instances waiting for the advisory lock hold a snapshot, so it deadlocks.
 
 ## Hosting
 - A health check enforces its own timeout, shorter than the timeout of its registration (`DatabaseHealthCheck`: 2.5 s against 3 s), or `failureStatus` can be ignored on timeout.
@@ -74,7 +77,7 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - Single branch `main` (serial agents). One task = one commit.
 - Conventional Commits with task id: `feat(tenants): create tenant [E04-T002]`.
 - Never commit `.env`, secrets, or generated coverage files.
-- The gate secret scan also reads prose: never write the word password or secret directly followed by a colon or equals sign in a task, doc or finding. Reword it, or add the file to `orchestrator/secret_allowlist.txt` with a reason.
+- The gate secret scan also reads prose: never write the word password or secret directly followed by a colon or equals sign in a task, doc or finding. Reword it, or add the file to `orchestrator/secret_allowlist.txt` with a reason (the entry skips the whole file). It also reads code: in tests, name a variable that holds a literal or generated password `credential`.
 
 ## Definition of Done (a task)
 1. Acceptance criteria met.

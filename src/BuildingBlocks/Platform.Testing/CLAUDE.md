@@ -12,11 +12,9 @@ Namespace `Platform.Testing`.
 ```csharp
 [assembly: AssemblyFixture(typeof(PostgresFixture))]
 
-public sealed class TenantRepositoryTests(PostgresFixture postgres)
-{
-    [Fact]
-    public async Task Stores_tenant() => _ = await postgres.CreateDatabaseAsync();
-}
+// A module fixture builds its DbContext on the new database (see TenantsDatabase in the Tenants tests).
+public sealed class TenantsDatabase(PostgresFixture postgres) : IAsyncLifetime
+// connectionString = await postgres.CreateDatabaseAsync(cancellationToken);
 ```
 
 ### FakeJwtIssuer

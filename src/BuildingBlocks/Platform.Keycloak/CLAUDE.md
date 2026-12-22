@@ -4,13 +4,11 @@ Access to the Keycloak Admin API with the service account: options, cached token
 
 ## Public API
 ```csharp
-services.AddKeycloakAdminClient<KeycloakOrganizations>();   // returns IHttpClientBuilder
+services.AddKeycloakAdminClient<KeycloakTenantOrganizations>();   // returns IHttpClientBuilder
 
-internal sealed class KeycloakOrganizations(HttpClient http)
-{
-    // BaseAddress = <BaseUrl>/admin/realms/<Realm>/ → relative URIs, no leading slash.
-    public Task<HttpResponseMessage> ListAsync(CancellationToken ct) => http.GetAsync("organizations", ct);
-}
+// Typed client with an HttpClient constructor (real one: Tenants, Organizations/).
+internal sealed class KeycloakTenantOrganizations(HttpClient http) : ITenantOrganizations
+// BaseAddress = <BaseUrl>/admin/realms/<Realm>/ → relative URIs, no leading slash: "organizations".
 ```
 - Options `Platform:Keycloak` (`PlatformKeycloakOptions`): `BaseUrl` (as this service reaches Keycloak; not the `Platform.Auth` authority), `Realm`, `ClientId`, `ClientSecret`. Missing or invalid → startup fails naming the key.
 - Token: client credentials, one per process, shared by concurrent calls, renewed 30 s before expiry. Failures are not cached.

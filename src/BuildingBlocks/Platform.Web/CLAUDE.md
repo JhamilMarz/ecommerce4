@@ -25,8 +25,8 @@ app.MapModules();
 
 ```csharp
 // endpoint: expected failures are results, not exceptions
-var result = await mediator.Send(new CreateTenant(key), ct);
-return result.IsFailure ? result.ToProblem() : Results.Ok(result.Value);
+var result = await mediator.Send(command, ct);      // command: CreateTenantCommand
+return result.IsFailure ? result.ToProblem() : TypedResults.Ok(result.Value);
 ```
 
 Automatic in the Mediator pipeline (registered by `AddPlatformWeb`, nothing to add): `ValidationBehavior` runs the module's FluentValidation `IValidator<T>` before the handler and returns a `ValidationError`; `FailureLoggingBehavior` logs the error code of failed results, never their content.

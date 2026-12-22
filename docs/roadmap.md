@@ -11,13 +11,13 @@
 | E02 Web foundation | SharedKernel (Result, Error, Money), TimeProvider, Problem Details, error_log writer, logging, health, module registration (`IModule`, `AddModules`/`MapModules`), Mediator behaviors (validation, failure logging) |
 | E03 Auth & multi-tenancy | JWT validation, current user/tenant, RequirePermission, permission cache, search_path interceptor, tenant migration runner, fake JWT for tests |
 | E04 Tenants | lifecycle, settings, Keycloak organization provisioning — **golden slice: CreateTenant**. Carried from E03: create the Keycloak realm `platform` and audience `platform-api` (or change `appsettings.Development.json` and README); give the startup migration runner an optional list of tenants (`ITenantDirectory`), because tenants never provisioned have no row in `public.tenant_schema_versions` |
-| E05 Identity | users via Keycloak Admin API |
-| E06 Access | manifests, catalog, roles, assignments sync, menus, `/me/menu`, internal permission map. Carried from E03: register an `IPermissionSource` in platform-api, or the first permission check throws. Carried from E04: seed the base roles of a new tenant (ADR-0011) without the outbox, which comes in E08: decide between an idempotent step on first use and moving E08 earlier |
-| E07 Currencies | ISO 4217 catalog, daily exchange rates per tenant |
-| E08 Outbox & audit | outbox dispatcher, audit interceptor (old/new values) |
+| E05 Identity | users via Keycloak Admin API. Carried from E04: adding an organization member needs more than `manage-organizations` (403 in Keycloak 26.8): give the `platform-provisioner` service account `view-users` or add members another way |
+| E06 Access | manifests, catalog, roles, assignments sync, menus, `/me/menu`, internal permission map. Carried from E03: register an `IPermissionSource` in platform-api, or the first permission check throws. Carried from E04: seed the base roles of a new tenant (ADR-0011) without the outbox, which comes in E08: decide between an idempotent step on first use and moving E08 earlier. Until the source exists, `GET`/`PUT /api/tenants/current/settings` answer 500 to tenant users in a real run |
+| E07 Currencies | ISO 4217 catalog, daily exchange rates per tenant. Carried from E04: check the currencies of a tenant against the catalog (today only the format) |
+| E08 Outbox & audit | outbox dispatcher, audit interceptor (old/new values). Carried from E04: make the `Tenant` entity `IAudited` |
 | E09 Sample Products | separate host, schema per tenant, audited `Product`, uses rates and permissions. Carried from E03: HTTP `IPermissionSource` and service-to-service tokens. Carried from E04: `GET /internal/tenants` in platform-api and an `ITenantDirectory` that calls it, for the startup migration runner. Also from E03: the product database user needs CREATE on the database (schemas) and on `public` (`tenant_schema_versions`), which PostgreSQL 15+ no longer grants by default: check the deploy init scripts |
 | E10 Diagnostics & Audit queries | error_log query + 30-day purge, audit query |
-| E11 VPS deployment | Caddy, production compose, memory limits, Postgres backups |
+| E11 VPS deployment | Caddy, production compose, memory limits, Postgres backups. Carried from E04: production realm and hostname (the dev realm has `sslRequired=external` and the password-grant client `platform-dev`); give `platform-api` the `Platform:Keycloak` settings; automated smoke test of compose + host start (no agent has run the README steps); if PostgreSQL moves to another host, set Npgsql `Tcp Keepalive` (module migrations have no command timeout) |
 | **Platform v1.0** | tag `v1.0.0` |
 
 ## Deferred decisions and their triggers

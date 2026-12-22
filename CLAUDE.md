@@ -21,7 +21,7 @@ SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors
 | `backlog/` | tasks + `index.json` status |
 | `src/BuildingBlocks/*/CLAUDE.md` | API and rules of each building block |
 | `src/Modules/<M>/` · `src/Host/` | platform code (each module has its own `CLAUDE.md`) |
-| `samples/Products/` | sample product service |
+| `samples/Products/` | sample product service (planned, E09) |
 
 ## Commands
 - Gate (all checks a commit must pass): `python3 orchestrator/gate.py`

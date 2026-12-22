@@ -34,7 +34,7 @@ Inject `IPermissionChecker` (scoped): `HasPermissionAsync("x.y.z", ct)`; bad nam
 - `.RequirePermission("x.y.z")` / `.RequirePlatformAdmin()` on endpoints and groups; several calls = all required; bad name → `ArgumentException` at map time. Platform admin is denied (403) on `RequirePermission`; tenant users on `RequirePlatformAdmin`.
 
 ## Not here
-- Service tokens (E09), realm setup (E04). Logging tokens or claim values: never.
+- Service tokens (E09), realm setup (`deploy/keycloak/platform-realm.json`). Logging tokens or claim values: never.
 
 ## Test
 `dotnet test tests/Platform.Auth.Tests` (no Docker needed). Tests use `FakeJwtIssuer` + `TrustFakeJwtIssuer` from `Platform.Testing`; they still need `Platform:Auth` settings, which startup validates.

@@ -15,16 +15,16 @@ Namespace `Platform.MultiTenancy`.
 - `ITenantSchemaMigrator` (singleton, from `AddPlatformMultiTenancy`; adds `TimeProvider.System` if none): `MigrateAsync<TContext>(tenant, ct)` → `true` when it migrated, `false` when up to date.
   - Up to date (recorded migration ≥ latest of the DbContext, ordinal): one `SELECT`, no lock, no DDL, no EF migrator.
   - Otherwise, under a session advisory lock per schema (`pg_advisory_lock(1414745393, hashtext(schema))`): creates `public.tenant_schema_versions` (own xact lock), `CREATE SCHEMA IF NOT EXISTS`, `Database.MigrateAsync`, then upserts the version row (`migrated_at` from `TimeProvider`).
-  - A failing migration propagates; the version row stays; the next run resumes. No migrations in `TContext` → `InvalidOperationException`.
+  - A failing migration propagates; the version row stays; the next run resumes. A failed unlock is only logged (`Warning`; the session end releases the lock). No migrations in `TContext` → `InvalidOperationException`. `CREATE INDEX CONCURRENTLY` is not supported (waiters hold a snapshot).
   - `public.tenant_schema_versions` (product DB): `schema_name`, `db_context` (type name), `tenant_id`, `tenant_key`, `last_migration`, `migrated_at`; PK (`schema_name`, `db_context`).
 - Lazy provisioning, opt-in: `services.AddTenantSchema<TContext>()` + `app.UseTenantSchema<TContext>()` after authentication (needs `IErrorLog`). No tenant → untouched. Ready schemas in memory: later requests do no I/O. Concurrent first requests share one `MigrateAsync`. Failure → 500 `GENERAL.UNEXPECTED` + error log entry, not marked ready, next request retries.
 - Startup runner: `AddTenantSchema<TContext>()` also registers a `BackgroundService`. One pass at startup, one tenant at a time, over the tenants of `TContext` in `public.tenant_schema_versions`, through the same provisioner (locks, ready set) as lazy provisioning. A failing tenant → `Error` log + `IErrorLog` entry with `TenantId`; the rest continue. Stops between tenants on shutdown. `Platform:MultiTenancy:MigrateOnStartup` (default true); false → nothing runs. Tenants never provisioned have no row: only a directory or lazy provisioning reaches them.
 - `ITenantDirectory` (optional, host registers it): `ListAsync(ct)` → every tenant. The runner migrates recorded tenants first, then the others of the directory, once per id. Same id with another key, or same key with another id → skipped, `Warning`. Directory fails → `Error` log + `IErrorLog` entry.
 
 ```csharp
-builder.Services.AddTenantDbContext<ProductsDbContext>(connectionString);
+builder.Services.AddTenantDbContext<TContext>(connectionString);  // TContext: the product DbContext
 await using var scope = scopeFactory.CreateTenantScope(tenant);   // background job
-var db = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
+var db = scope.ServiceProvider.GetRequiredService<TContext>();
 ```
 
 ## Rules
@@ -34,7 +34,7 @@ var db = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
 - Connections opened outside EF (`GetDbConnection().Open()`) skip the interceptor; use `Database.OpenConnection()`.
 
 ## Not here
-- Tenant lifecycle, suspension and schema deletion (E04).
+- Tenant lifecycle and suspension (Tenants module). Schema deletion does not exist.
 
 ## Test
 `dotnet test tests/Platform.MultiTenancy.Tests` (needs Docker).
