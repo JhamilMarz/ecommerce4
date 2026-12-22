@@ -7,11 +7,25 @@ More context → more errors and more tokens. Development is done by agents in s
 
 ## Principles
 The flow and its prompts are a product of this repository, designed and reviewed like the code. Every change to them follows these, in this order:
-1. **Automation, not owner work.** A problem is solved in the orchestrator, the gate, the backlog validator or a prompt, never with a manual step or a reminder. A stop that waits for the owner is a gap to close: whoever reports one also proposes how the flow would solve it alone. Today the owner still handles agent instructions (`.claude/`), architecture tests (until the rules task exists, see "After E04" in [agent-workflow.md](../agent-workflow.md)) and changes of decisions.
-2. **Prevent the stop.** When one task blocks, fix the cause and check all pending tasks for the same problem before the flow continues.
-3. **State in the repository.** What a later session needs is in git (docs, ADR, backlog), never in a conversation or in the memory of a tool.
-4. **Few tokens by design.** Prefer a deterministic check to a prompt, a short prompt to a long one, and no agent run when its result is already known. Efficiency is judged on the design of the flow, not on single runs.
-5. **Reusable in the next project.** The flow must start a new system from zero without meeting the same errors again. A lesson becomes a check, a prompt rule or a template of the flow, not a patch for one task; what depends on this project (paths, stack, commands) is configuration.
+1. **Security before automation.** The flow is safe itself and builds applications whose security can be proven ([ADR-0014](0014-verifiable-security.md)). No automation removes or relaxes a check.
+2. **Automation, not owner work.** A problem is solved in the orchestrator, the gate, the backlog validator or a prompt, never with a manual step or a reminder. A stop that waits for the owner is a gap to close: whoever reports one also proposes how the flow would solve it alone. The exceptions are in "Where a person decides".
+3. **Prevent the stop.** When one task blocks, fix the cause and check all pending tasks for the same problem before the flow continues.
+4. **State in the repository.** What a later session needs is in git (docs, ADR, backlog), never in a conversation or in the memory of a tool.
+5. **Few tokens by design.** Prefer a deterministic check to a prompt, a short prompt to a long one, and no agent run when its result is already known. Efficiency is judged on the design of the flow, not on single runs.
+6. **Reusable in the next project.** The flow must start a new system from zero without meeting the same errors again. A lesson becomes a check, a prompt rule or a template of the flow, not a patch for one task; what depends on this project (paths, stack, commands) is configuration.
+
+### Where a person decides
+Full automation is not the goal. A step is automatic when a check can prove its result **and** git can undo it. A person decides when a step changes the checks, gives access, or cannot be undone:
+
+| Automatic | A person decides |
+|---|---|
+| Code, tests and docs inside `Allowed paths` | Relaxing or removing a rule, a threshold or a security check |
+| Retries, blocked tasks, triage of findings | Permissions and instructions of the agents (`.claude/`, allowed commands) |
+| New architecture rules, or a fix that still detects every earlier violation (after E04) | A new or changed decision (ADR), above all in authentication, permissions or tenant isolation |
+| Dependency updates that pass the gate | Accepting a known vulnerability or a finding of the secret scan |
+| Commit on the local branch | Real secrets, production, deleting data, publishing |
+
+A decision for a person comes with a recommended answer and its evidence, and it should not stop tasks that do not depend on it (after E04).
 
 ## Decision
 - **Layered context** L0–L4 (root `CLAUDE.md` ≤ ~80 lines, module `CLAUDE.md` ≤ ~40 lines, docs/ADRs on demand, skills on demand, task file injected). See [agent-workflow.md](../agent-workflow.md).
