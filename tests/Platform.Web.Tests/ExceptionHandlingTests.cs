@@ -188,6 +188,33 @@ public sealed class ExceptionHandlingTests
         Assert.Equal(ExpectedFrameworkErrorLogs, errors.Count(e => e.Exception is InvalidOperationException));
     }
 
+    [Fact]
+    public async Task Should_WriteSameBodyAsExceptionHandler_When_UnexpectedProblemHelperIsUsed()
+    {
+        await using var app = await TestApp.StartAsync(MapEndpoints);
+        using var client = app.GetTestClient();
+
+        using var thrown = await client.GetAsync(Relative("/throw"), TestContext.Current.CancellationToken);
+        using var written = await client.GetAsync(Relative("/unexpected-helper"), TestContext.Current.CancellationToken);
+
+        var thrownText = await thrown.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var writtenText = await written.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        AssertProblem(written, writtenText, HttpStatusCode.InternalServerError, GeneralErrorCodes.Unexpected);
+        Assert.Equal(thrown.Content.Headers.ContentType?.MediaType, written.Content.Headers.ContentType?.MediaType);
+
+        using var expected = JsonDocument.Parse(thrownText);
+        using var actual = JsonDocument.Parse(writtenText);
+        var expectedFields = expected.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString());
+        var actualFields = actual.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString());
+        Assert.Equal("/throw", expectedFields["instance"]);
+        Assert.Equal("/unexpected-helper", actualFields["instance"]);
+        Assert.Equal(expectedFields.Keys.Order(StringComparer.Ordinal), actualFields.Keys.Order(StringComparer.Ordinal));
+        foreach (var key in expectedFields.Keys.Where(k => k is not ("instance" or "traceId")))
+        {
+            Assert.Equal(expectedFields[key], actualFields[key]);
+        }
+    }
+
     // How many times the framework logs the exception today (middleware + server); pinned on purpose.
     private const int ExpectedFrameworkErrorLogs = 1;
 
@@ -200,6 +227,7 @@ public sealed class ExceptionHandlingTests
             await context.Response.Body.FlushAsync(TestContext.Current.CancellationToken);
             throw new InvalidOperationException(Secret);
         });
+        endpoints.MapGet("/unexpected-helper", (HttpContext context) => UnexpectedProblem.WriteAsync(context));
         endpoints.MapGet("/throw", string () => throw new InvalidOperationException(Secret));
         endpoints.MapGet("/status/{status:int}", (int status) => Results.StatusCode(status));
         endpoints.MapPost("/items", (Item item) => Results.Ok(item));

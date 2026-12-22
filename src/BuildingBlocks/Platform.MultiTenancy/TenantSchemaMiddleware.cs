@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Platform.SharedKernel.Results;
 using Platform.Web.ErrorLog;
+using Platform.Web.Problems;
 
 namespace Platform.MultiTenancy;
 
@@ -44,27 +44,11 @@ internal sealed partial class TenantSchemaMiddleware<TContext>(
                 Method = httpContext.Request.Method,
                 Path = (httpContext.Request.PathBase + httpContext.Request.Path).Value,
             });
-            await WriteProblemAsync(httpContext).ConfigureAwait(false);
+            await UnexpectedProblem.WriteAsync(httpContext).ConfigureAwait(false);
             return;
         }
 
         await next(httpContext).ConfigureAwait(false);
-    }
-
-    private static Task WriteProblemAsync(HttpContext httpContext)
-    {
-        var problem = new ProblemDetails
-        {
-            Type = "https://errors.platform.local/general/unexpected",
-            Title = "Unexpected error",
-            Status = StatusCodes.Status500InternalServerError,
-            Instance = httpContext.Request.Path.Value,
-        };
-        problem.Extensions["code"] = GeneralErrorCodes.Unexpected;
-        problem.Extensions["traceId"] = System.Diagnostics.Activity.Current?.Id ?? httpContext.TraceIdentifier;
-
-        httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
-        return httpContext.Response.WriteAsJsonAsync(problem, options: null, contentType: "application/problem+json");
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Provisioning schema {Schema} of tenant {TenantId} failed")]
