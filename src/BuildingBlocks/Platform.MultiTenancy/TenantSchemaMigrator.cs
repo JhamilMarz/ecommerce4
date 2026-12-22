@@ -36,6 +36,10 @@ internal sealed partial class TenantSchemaMigrator(
         );
         """;
 
+    // Command timeouts in seconds; 0 waits without limit (the cancellation token still cancels).
+    private const int NoTimeout = 0;
+    private const int UnlockTimeoutSeconds = 10;
+
     private const string ReadVersionSql = """
         SELECT last_migration FROM public.tenant_schema_versions
         WHERE schema_name = @schema AND db_context = @context
@@ -62,6 +66,9 @@ internal sealed partial class TenantSchemaMigrator(
         var context = scope.ServiceProvider.GetRequiredService<TContext>();
         var latest = context.Database.GetMigrations().LastOrDefault()
             ?? throw new InvalidOperationException($"The tenant DbContext {contextName} has no migrations.");
+
+        // This scope only: a long migration is not a failure.
+        context.Database.SetCommandTimeout(NoTimeout);
 
         // Opened through EF so the interceptor sets the search path; MigrateAsync reuses this connection.
         await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -115,6 +122,7 @@ internal sealed partial class TenantSchemaMigrator(
         await using (var create = connection.CreateCommand())
         {
             create.CommandText = "CREATE SCHEMA IF NOT EXISTS " + TenantSearchPathInterceptor.QuoteIdentifier(target.Tenant.Schema);
+            create.CommandTimeout = NoTimeout;
             await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -124,6 +132,7 @@ internal sealed partial class TenantSchemaMigrator(
         await using (var write = connection.CreateCommand())
         {
             write.CommandText = WriteVersionSql;
+            write.CommandTimeout = NoTimeout;
             AddTargetParameters(write, target);
             AddParameter(write, "tenant_id", target.Tenant.Id);
             AddParameter(write, "tenant_key", target.Tenant.Key);
@@ -162,6 +171,8 @@ internal sealed partial class TenantSchemaMigrator(
         command.CommandText = "SELECT pg_advisory_lock(@namespace, hashtext(@schema))";
         AddParameter(command, "namespace", SchemaLockNamespace);
         AddParameter(command, "schema", schema);
+        // Another instance can hold the lock for as long as its migrations take.
+        command.CommandTimeout = NoTimeout;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -177,6 +188,7 @@ internal sealed partial class TenantSchemaMigrator(
             command.CommandText = "SELECT pg_advisory_unlock(@namespace, hashtext(@schema))";
             AddParameter(command, "namespace", SchemaLockNamespace);
             AddParameter(command, "schema", schema);
+            command.CommandTimeout = UnlockTimeoutSeconds;
             await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is DbException or InvalidOperationException or IOException)
@@ -193,6 +205,7 @@ internal sealed partial class TenantSchemaMigrator(
         {
             command.Transaction = transaction;
             command.CommandText = sql;
+            command.CommandTimeout = NoTimeout;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 

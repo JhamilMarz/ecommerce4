@@ -109,7 +109,8 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         migrator.Release();
         await WaitForCountAsync(connectionString, $"last_migration = '{OldVersion}'", expected: 2);
 
-        // StopAsync waited for the runner: it already ended, so no further tenant can start.
+        // StopAsync waits only if the blocked migrator honours the stopping token. This one does not (the shared run
+        // gets no token): the runner gave up its wait and ended, so no further tenant can start.
         await RunnerDoneAsync(host);
         Assert.Equal(1, migrator.Calls);
         Assert.Equal(2, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
@@ -410,19 +411,9 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<IReadOnlyList<TenantInfo>> _answer = new();
 
-        public FakeDirectory(params TenantInfo[] tenants)
-        {
-            Tenants = tenants;
-            _answer.SetResult(tenants);
-        }
+        public FakeDirectory(params TenantInfo[] tenants) => _answer.SetResult(tenants);
 
-        public FakeDirectory(Exception failure)
-        {
-            Tenants = [];
-            _answer.SetException(failure);
-        }
-
-        private IReadOnlyList<TenantInfo> Tenants { get; }
+        public FakeDirectory(Exception failure) => _answer.SetException(failure);
 
         private bool Hangs { get; set; }
 
