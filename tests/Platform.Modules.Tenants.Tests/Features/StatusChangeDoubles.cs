@@ -10,6 +10,9 @@ internal sealed class EnablementOrganizations : ITenantOrganizations
 {
     public List<(Guid Id, bool Enabled)> Calls { get; } = [];
 
+    /// <summary>State of the organization: applied before <see cref="OnSetEnabled"/>, like a slow response.</summary>
+    public bool? Enabled { get; private set; }
+
     public Func<Task> OnSetEnabled { get; set; } = () => Task.CompletedTask;
 
     public Task<Guid> EnsureAsync(string key, string name, CancellationToken cancellationToken) =>
@@ -18,6 +21,7 @@ internal sealed class EnablementOrganizations : ITenantOrganizations
     public async Task SetEnabledAsync(Guid id, bool enabled, CancellationToken cancellationToken)
     {
         Calls.Add((id, enabled));
+        Enabled = enabled;
         await OnSetEnabled();
     }
 }

@@ -22,7 +22,7 @@ Features use `Organizations/ITenantOrganizations`, never HTTP. Settings `Platfor
 - Handler tests: `tests/Platform.Modules.Tenants.Tests/Features/CreateTenant` (`TenantsDatabase` fixture).
 - Endpoint tests: `tests/Platform.Host.Tests/Tenants` (`PlatformApi` fixture: real host, `FakeKeycloak`), with the table of invalid fields.
 
-Status changes (`SuspendTenant`, `ActivateTenant`; `POST /api/tenants/{id}/suspend|activate`): Keycloak first, then the database, both idempotent. `GET /api/tenants/{id}`: `GetTenant`.
+Status changes (`SuspendTenant`, `ActivateTenant`; `POST /api/tenants/{id}/suspend|activate`): Keycloak first, then the database, both idempotent. One transaction holds the tenant row lock (`LockTenantAsync`, `SELECT ... FOR UPDATE`) across both; any new status change does the same. `GET /api/tenants/{id}`: `GetTenant`.
 
 Queries: copy `Features/ListTenants` (paged `GET /api/tenants`: `AsNoTracking`, DTO selected in the query).
 

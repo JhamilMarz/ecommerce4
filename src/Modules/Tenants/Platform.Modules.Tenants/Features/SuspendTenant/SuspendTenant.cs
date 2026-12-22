@@ -19,7 +19,9 @@ internal sealed partial class SuspendTenantHandler(
 {
     public async ValueTask<Result> Handle(SuspendTenantCommand command, CancellationToken cancellationToken)
     {
-        var tenant = await db.Tenants.SingleOrDefaultAsync(tenant => tenant.Id == command.Id, cancellationToken);
+        // One status change per tenant at a time: else Keycloak and the stored status can diverge.
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var tenant = await db.LockTenantAsync(command.Id, cancellationToken);
         if (tenant is null)
         {
             return TenantsErrors.NotFound;
@@ -35,6 +37,7 @@ internal sealed partial class SuspendTenantHandler(
 
         tenant.Suspend();
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         LogSuspended(logger, tenant.Id);
         return Result.Success();
