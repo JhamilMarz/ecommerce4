@@ -182,6 +182,16 @@ class ValidateTests(BacklogTests):
         self.replace_in_file("T1", "- a.txt, b.txt (note, with comma)\n- src/**", "anything")
         self.assert_problems("T1: section 'Allowed paths' has no '- <path>' lines")
 
+    def test_unfinished_task_must_not_list_the_architecture_tests(self):
+        path = "tests/Platform.Architecture.Tests/**"
+        problem = f"'Allowed paths' must not list '{path}': only the owner changes tests/Platform.Architecture.Tests/"
+        self.add("T1")
+        self.add("T2", status="blocked")
+        self.add("T3", status="done")
+        for task_id in ("T1", "T2", "T3"):
+            self.replace_in_file(task_id, "- src/**", f"- {path}")
+        self.assert_problems(f"T1: {problem}", f"T2: {problem}")
+
     def test_missing_or_malformed_field(self):
         self.add("T1")
         self.replace_in_file("T1", "commit: feat(x)\n", "")
@@ -268,6 +278,11 @@ class IsAllowedTests(unittest.TestCase):
     def test_double_star(self):
         self.check("src/**", ["src/a", "src/a/b.cs"], ["src", "srcs/a", "x/src/a", "src/../secret"])
         self.check("src/**/C.md", ["src/C.md", "src/a/b/C.md"], ["src/xC.md", "C.md"])
+
+    def test_architecture_tests_are_never_allowed(self):
+        path = "tests/Platform.Architecture.Tests/BoundaryRules.cs"
+        for pattern in (path, "tests/Platform.Architecture.Tests/**", "tests/**", "**"):
+            self.check(pattern, [], [path])
 
     def test_note_in_parentheses_is_ignored(self):
         self.check("src/** (only fixes, if required)", ["src/a"], ["if required", "only fixes"])

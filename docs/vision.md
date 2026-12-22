@@ -4,6 +4,8 @@
 A reusable **SaaS base platform** that solves the cross-cutting concerns once: authentication, authorization, multi-tenancy, menus, auditing, error support, localization, currency and structured logging.
 Business **products** (clinic, inventory, e-commerce, …) are built as separate services that reuse the platform and focus only on their domain.
 
+The project has a second product: the **programmatic flow that builds it** (orchestrator, gate, backlog and agent prompts). It must deliver epics without the owner in the loop and with few tokens. Principles: [ADR-0012](adr/0012-context-engineering.md).
+
 ## Users and roles
 | Role | Scope | Description |
 |---|---|---|

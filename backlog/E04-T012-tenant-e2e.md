@@ -21,6 +21,7 @@ Prove with a real Keycloak and PostgreSQL that the platform admin creates a tena
 ## Allowed paths
 - tests/Platform.Host.Tests/**
 - src/BuildingBlocks/Platform.Testing/**
+- tests/Platform.Testing.Tests/**
 - .github/workflows/ci.yml
 - README.md
 ## Notes

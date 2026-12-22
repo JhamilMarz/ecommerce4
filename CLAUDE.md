@@ -42,4 +42,5 @@ SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors
 7. No new NuGet packages without reason; never commercial-license ones (MediatR ≥13, AutoMapper ≥15, MassTransit ≥9).
 8. No secrets or personal data in code, logs, or commits.
 9. Resource efficiency first: no Redis/broker/observability containers until their roadmap trigger.
-10. Code and docs in English. Decisions change only via a new/updated ADR.
+10. The programmatic flow (orchestrator, prompts, backlog) is a product too: automate instead of giving the owner steps, keep state in the repo, spend few tokens. See ADR-0012, "Principles".
+11. Code and docs in English. Decisions change only via a new/updated ADR.

@@ -19,6 +19,8 @@ CHANGES_EPIC = "changes"  # Change tasks are not an epic, so they need no triage
 STATUSES = ("todo", "doing", "approval", "done", "blocked")
 MODELS = ("opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh")  # Lowest first.
+# The architecture rules judge the work of the agents, so no agent may change them: only the owner does.
+OWNER_ONLY = "tests/Platform.Architecture.Tests/"
 REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
 REQUIRED_SECTIONS = ("Goal", "Context", "Allowed paths", "Acceptance criteria", "Verification", "Out of scope")
 
@@ -137,6 +139,15 @@ def load_task(path: Path) -> Task:
     )
 
 
+def _owner_only_problems(sections: dict[str, str]) -> list[str]:
+    """Report patterns that name the owner-only folder; `is_allowed` denies its files for wider ones too."""
+    return [
+        f"'Allowed paths' must not list '{pattern}': only the owner changes {OWNER_ONLY}"
+        for pattern in _allowed_patterns(sections.get("Allowed paths", ""))
+        if pattern.startswith(OWNER_ONLY.rstrip("/"))
+    ]
+
+
 def _is_entry(entry: object) -> bool:
     return (
         isinstance(entry, dict)
@@ -218,6 +229,9 @@ def validate(backlog: Path = BACKLOG) -> list[str]:
             found.append(str(error))
         else:
             found += _task_problems(fields, sections)
+            # Finished tasks from before this rule stay as they are.
+            if entry["status"] != "done":
+                found += _owner_only_problems(sections)
             epic = fields.get("epic")
             if isinstance(epic, str) and epic:
                 if entry["status"] == "todo":
@@ -251,8 +265,11 @@ def _pattern_to_regex(pattern: str) -> str:
 
 
 def is_allowed(path: str, patterns: list[str]) -> bool:
-    """Match a repository-relative path with `Allowed paths` lines (exact paths and `**`)."""
-    if ".." in path.split("/"):
+    """Match a repository-relative path with `Allowed paths` lines (exact paths and `**`).
+
+    Files in `OWNER_ONLY` never match.
+    """
+    if ".." in path.split("/") or path.startswith(OWNER_ONLY):
         return False
     return any(
         re.fullmatch(_pattern_to_regex(pattern), path, re.DOTALL)

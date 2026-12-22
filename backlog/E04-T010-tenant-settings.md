@@ -17,9 +17,13 @@ Let a tenant admin read and change the settings of their own tenant: language, t
 - tests/Platform.Auth.Tests/RequirePermissionTests.cs
 - src/Modules/Tenants/**
 - tests/Platform.Modules.Tenants.Tests/**
+- tests/Platform.Host.Tests/PlatformApi.cs
+- tests/Platform.Host.Tests/FakeKeycloak.cs
+- tests/Platform.Host.Tests/Tenants/**
 ## Allowed paths
 - src/Modules/Tenants/**
 - tests/Platform.Modules.Tenants.Tests/**
+- tests/Platform.Host.Tests/**
 ## Notes
 - `GET` and `PUT /api/tenants/current/settings`; permissions `tenants.settings.read` and `tenants.settings.update`, as constants in the module. Feature folders `GetTenantSettings` and `UpdateTenantSettings`.
 - The tenant comes only from `ICurrentUser.Tenant`, never from the request.
@@ -33,7 +37,7 @@ Let a tenant admin read and change the settings of their own tenant: language, t
 - [ ] A tenant that is in the token but not in the table: 404 `TENANT.NOT_FOUND`
 - [ ] The module `CLAUDE.md` lists both permissions, within 40 lines
 ## Verification
-dotnet test tests/Platform.Modules.Tenants.Tests
+dotnet test tests/Platform.Modules.Tenants.Tests && dotnet test tests/Platform.Host.Tests
 ## Out of scope
 - Permission manifest and real permission source (E06)
 - Settings for other modules and products (E07, E09)

@@ -13,10 +13,14 @@ Let the platform admin read one tenant and search the list. They are the first q
 - docs/errors.md
 - src/Modules/Tenants/**
 - tests/Platform.Modules.Tenants.Tests/**
+- tests/Platform.Host.Tests/PlatformApi.cs
+- tests/Platform.Host.Tests/FakeKeycloak.cs
+- tests/Platform.Host.Tests/Tenants/**
 - src/BuildingBlocks/Platform.Persistence/CLAUDE.md
 ## Allowed paths
 - src/Modules/Tenants/**
 - tests/Platform.Modules.Tenants.Tests/**
+- tests/Platform.Host.Tests/**
 ## Notes
 - `GET /api/tenants/{id:guid}` and `GET /api/tenants?search=&status=&page=&pageSize=`, both `.RequirePlatformAdmin()`. Two feature folders: `GetTenant` and `ListTenants`.
 - `search` finds part of the key or the name, ignoring case; escape `%`, `_` and the escape character, because keys contain `_`.
@@ -30,7 +34,7 @@ Let the platform admin read one tenant and search the list. They are the first q
 - [ ] Anonymous 401 and tenant user 403 on both endpoints
 - [ ] The module `CLAUDE.md` names `ListTenants` as the example for queries, within 40 lines
 ## Verification
-dotnet test tests/Platform.Modules.Tenants.Tests
+dotnet test tests/Platform.Modules.Tenants.Tests && dotnet test tests/Platform.Host.Tests
 ## Out of scope
 - Rename or delete a tenant (no requirement yet)
 - Tenants endpoint for products (E09)

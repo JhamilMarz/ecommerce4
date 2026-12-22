@@ -17,7 +17,7 @@ If you are implementing a backlog task, do not use this skill, and report the ne
 5. Write all six sections; the validator rejects a missing or empty one.
    - **Goal**: one paragraph, what and why.
    - **Context**: the minimum files to read, with the relevant headings in parentheses. If the task follows a skill, name the skill in the Goal instead of explaining its steps.
-   - **Allowed paths**: one `- <path>` per line. Only exact paths and `**` work; a single `*` is not a wildcard. Include every file the work must touch, also shared ones such as `Platform.slnx`.
+   - **Allowed paths**: one `- <path>` per line. Only exact paths and `**` work; a single `*` is not a wildcard. Include every file the work must touch, also shared ones such as `Platform.slnx`. A task that adds or changes an endpoint also lists `tests/Platform.Host.Tests/**`, because endpoint tests live there. Never list `tests/Platform.Architecture.Tests/`: an agent could relax the rules to pass the gate. Only the owner changes it, so a finding there is not a change task: a triage task discards it and gives the fix in its result.
    - **Acceptance criteria**: `- [ ]` items that a reviewer can check from the diff or a test, with exact status and error codes.
    - **Verification**: a command that runs from the repository root.
    - **Out of scope**: what a reader could expect here, with the id of the task that does it.

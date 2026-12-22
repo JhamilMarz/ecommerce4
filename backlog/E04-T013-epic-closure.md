@@ -22,6 +22,7 @@ Make the docs match what E04 built, so that the agents of the next epics copy th
 - src/Modules/Tenants/**
 - src/Host/Platform.Host/Program.cs
 ## Allowed paths
+- src/BuildingBlocks/Platform.SharedKernel/CLAUDE.md
 - src/BuildingBlocks/Platform.Persistence/CLAUDE.md
 - src/BuildingBlocks/Platform.Keycloak/CLAUDE.md
 - src/BuildingBlocks/Platform.Auth/CLAUDE.md

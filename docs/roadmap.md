@@ -31,5 +31,6 @@ A decision moves forward only when its trigger is met; then update the ADR statu
 | Observability stack | production go-live done (Phase 2) | OpenTelemetry exporter + collector + dashboards | 0007 |
 | Extract a module to its own service | one module dominates CPU/memory of its host consistently | move module to own host; it already talks through contracts/events | 0001 |
 | Automatic exchange rates | tenants request it | background job per provider | 0008 |
+| Token efficiency of the flow and its prompts | E04 done, before E05 is decomposed | review the design of `orchestrator/run.py` and `.claude/agents/*`; gaps marked "After E04" in `docs/agent-workflow.md` (Operational concerns) | 0012 |
 | Parallel agents | serial execution is the bottleneck | git worktrees, one agent per independent task | 0012 |
 | Frontend repo | backend v1.0 API stable | Angular + PrimeNG + Tailwind repo, client generated from OpenAPI | 0012 |

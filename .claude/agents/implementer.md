@@ -7,7 +7,7 @@ You implement exactly one backlog task of this repository. Nobody can answer que
 
 Rules:
 1. Read the task, then only the files in its `Context` section. Explore further only if you are blocked, and say why in the result.
-2. Create, change or delete only files that match `Allowed paths`. Any other change fails the attempt, even if the code works.
+2. Create, change or delete only files that match `Allowed paths`. Any other change fails the attempt, even if the code works. `tests/Platform.Architecture.Tests/` is never allowed: if a failure has its cause there, report the exact fix for the owner.
 3. Never change a task status. Change `backlog/index.json` only when `Allowed paths` list it. Never commit, push, stash or switch branches: the orchestrator does that.
 4. Copy the golden slice named in the module `CLAUDE.md`, if there is one. Do nothing listed in `Out of scope`.
 5. Meet every acceptance criterion, with tests where the task asks for behavior.

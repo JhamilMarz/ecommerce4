@@ -1,9 +1,16 @@
 # 0012 — Context engineering and serial agent orchestration
 
-**Status:** Accepted (2026-12-14)
+**Status:** Accepted (2026-12-14, principles added 2026-12-22)
 
 ## Context
 More context → more errors and more tokens. Development is done by agents in series on one branch; the owner reviews only on failure.
+
+## Principles
+The flow and its prompts are a product of this repository, designed and reviewed like the code. Every change to them follows these, in this order:
+1. **Automation, not owner work.** A problem is solved in the orchestrator, the gate, the backlog validator or a prompt, never with a manual step or a reminder. The owner decides only what an agent must not decide: agent instructions (`.claude/`), architecture tests, and changes of decisions.
+2. **Prevent the stop.** When one task blocks, fix the cause and check all pending tasks for the same problem before the flow continues.
+3. **State in the repository.** What a later session needs is in git (docs, ADR, backlog), never in a conversation or in the memory of a tool.
+4. **Few tokens by design.** Prefer a deterministic check to a prompt, a short prompt to a long one, and no agent run when its result is already known. Efficiency is judged on the design of the flow, not on single runs.
 
 ## Decision
 - **Layered context** L0–L4 (root `CLAUDE.md` ≤ ~80 lines, module `CLAUDE.md` ≤ ~40 lines, docs/ADRs on demand, skills on demand, task file injected). See [agent-workflow.md](../agent-workflow.md).

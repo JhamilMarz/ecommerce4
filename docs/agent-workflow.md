@@ -22,7 +22,7 @@ How the system is built with agents. Decision: [ADR-0012](adr/0012-context-engin
 ### Rules for agents
 1. Read the task, then only the files in its `Context` section. Explore further only if blocked, and say why in the result.
 2. Copy the golden slice named in the module `CLAUDE.md`.
-3. Touch only paths listed in `Allowed paths`. Never modify building blocks from a module task.
+3. Touch only paths listed in `Allowed paths`. Never modify building blocks from a module task. `tests/Platform.Architecture.Tests/` is never allowed, whatever the task lists: those rules judge the agents, so only the owner changes them (`orchestrator/backlog.py` enforces it).
 4. Do not write status or history into docs; state lives in `backlog/index.json` and git.
 5. Report every finding (defect, new convention, deferred work, doc drift, process problem) in the `followups` block of the task result; triage turns it into a change task or discards it.
 
@@ -144,6 +144,12 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Secret scan | same gate step: private key header, AWS key id, JWT, literal `Password=`/`password:`/`secret` value in tracked or new files; accepted findings in `orchestrator/secret_allowlist.txt` (`path reason`) | Done |
 | Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
 | Notifications | the owner reads the output of `run.py` | Not handled |
+| Known blocker reported by an earlier task | the finding waits in the inbox for the triage at the end of the epic, so a later task hits it again (E04-T003 reported what blocked E04-T007) | After E04 |
+| Failure with a cause outside `Allowed paths` | still retried with a higher effort, although the implementer already gave the fix; rule 6 of `implementer.md` ("fix what fails") has no exception for it | After E04 |
+| Context of a retry | gets the gate error, not the previous answer, so it diagnoses again | After E04 |
+| Findings of a blocked task | only those of the last answer survive a resume | After E04 |
+| Stop after the current task, pause and scheduled retry | only `--once` and `--max-tasks`, set at the start; a `STOP` file is not recognized and counts as a foreign change | After E04 |
+| `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill | After E04 |
 
 ## Skills (`.claude/skills/`, created in E01)
 - `new-slice` — scaffold a feature folder from the golden slice.

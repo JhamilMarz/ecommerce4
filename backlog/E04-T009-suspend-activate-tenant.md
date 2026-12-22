@@ -13,9 +13,13 @@ Let the platform admin suspend a tenant, so that its users lose access within th
 - docs/errors.md
 - src/Modules/Tenants/**
 - tests/Platform.Modules.Tenants.Tests/**
+- tests/Platform.Host.Tests/PlatformApi.cs
+- tests/Platform.Host.Tests/FakeKeycloak.cs
+- tests/Platform.Host.Tests/Tenants/**
 ## Allowed paths
 - src/Modules/Tenants/**
 - tests/Platform.Modules.Tenants.Tests/**
+- tests/Platform.Host.Tests/**
 ## Notes
 - `POST /api/tenants/{id:guid}/suspend` and `/activate`, `.RequirePlatformAdmin()`, no body. Two feature folders: `SuspendTenant` and `ActivateTenant`.
 - Checked on Keycloak 26.8.2: with the organization disabled, a refresh fails with `invalid_grant` and a new login gives a token without `organization`, so `ICurrentUser.Tenant` is null. No service needs a check per request.
@@ -28,7 +32,7 @@ Let the platform admin suspend a tenant, so that its users lose access within th
 - [ ] Anonymous 401 and tenant user 403 on both endpoints
 - [ ] One `Information` event with the tenant id per change of status, none when nothing changed
 ## Verification
-dotnet test tests/Platform.Modules.Tenants.Tests
+dotnet test tests/Platform.Modules.Tenants.Tests && dotnet test tests/Platform.Host.Tests
 ## Out of scope
 - Audit of the status (E08)
 - Deleting a tenant and its data (no requirement yet)
