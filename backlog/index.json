@@ -44,7 +44,7 @@
     {"id": "C-006", "file": "changes/C-006-secret-scan-skips-inbox.md", "status": "done", "depends_on": ["E03-T011"]},
     {"id": "C-007", "file": "changes/C-007-secret-scan-patterns.md", "status": "done", "depends_on": ["C-006"]},
     {"id": "C-008", "file": "changes/C-008-request-logging-hardening.md", "status": "done", "depends_on": ["E03-T011"]},
-    {"id": "C-009", "file": "changes/C-009-exception-after-response-started.md", "status": "todo", "depends_on": ["E03-T011"]},
+    {"id": "C-009", "file": "changes/C-009-exception-after-response-started.md", "status": "done", "depends_on": ["E03-T011"]},
     {"id": "C-010", "file": "changes/C-010-public-problem-helper.md", "status": "todo", "depends_on": ["E03-T011"]},
     {"id": "C-011", "file": "changes/C-011-migrator-unlock-failure.md", "status": "todo", "depends_on": ["E03-T011"]},
     {"id": "C-012", "file": "changes/C-012-package-pins-review.md", "status": "todo", "depends_on": ["E03-T011"]},

@@ -153,8 +153,53 @@ public sealed class ExceptionHandlingTests
         AssertProblem(response, text, HttpStatusCode.NotFound, "TENANT.NOT_FOUND");
     }
 
+    [Fact]
+    public async Task Should_KeepStatusAndLogException_When_EndpointThrowsAfterResponseStarted()
+    {
+        using var logs = new CapturingLoggerProvider();
+        await using var app = await TestApp.StartAsync(MapEndpoints, logs: logs);
+        using var client = app.GetTestClient();
+
+        using var response = await client.GetAsync(
+            Relative("/throw-after-start"),
+            HttpCompletionOption.ResponseHeadersRead,
+            TestContext.Current.CancellationToken);
+
+        // The exception handler cannot answer any more: status and body stay as sent, no Problem Details.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        string text;
+        try
+        {
+            text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException)
+        {
+            text = string.Empty;
+        }
+
+        Assert.DoesNotContain("GENERAL.UNEXPECTED", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, text, StringComparison.Ordinal);
+
+        // The platform handler never runs (the response started): the exception is logged by the framework only.
+        var errors = logs.Entries.Where(e => e.Level >= LogLevel.Error).ToList();
+        Assert.DoesNotContain(errors, e => e.Category.EndsWith("GlobalExceptionHandler", StringComparison.Ordinal));
+        Assert.Contains(errors, e => e.Exception is InvalidOperationException { Message: Secret });
+        Assert.Equal(ExpectedFrameworkErrorLogs, errors.Count(e => e.Exception is InvalidOperationException));
+    }
+
+    // How many times the framework logs the exception today (middleware + server); pinned on purpose.
+    private const int ExpectedFrameworkErrorLogs = 1;
+
     private static void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapGet("/throw-after-start", async (HttpContext context) =>
+        {
+            context.Response.ContentType = "text/plain";
+            await context.Response.WriteAsync("partial", TestContext.Current.CancellationToken);
+            await context.Response.Body.FlushAsync(TestContext.Current.CancellationToken);
+            throw new InvalidOperationException(Secret);
+        });
         endpoints.MapGet("/throw", string () => throw new InvalidOperationException(Secret));
         endpoints.MapGet("/status/{status:int}", (int status) => Results.StatusCode(status));
         endpoints.MapPost("/items", (Item item) => Results.Ok(item));

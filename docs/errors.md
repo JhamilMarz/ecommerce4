@@ -32,6 +32,8 @@ Decision: [ADR-0006](adr/0006-error-handling.md).
 | BusinessRule | 422 |
 | Unexpected (exception) | 500 |
 
+**After the response started** (headers sent, e.g. an endpoint streams and then throws) there is no Problem Details body: the status stays the one already sent and the body is cut. `GlobalExceptionHandler` does not run, so no error-log entry and no `GENERAL.UNEXPECTED`. The framework logs the exception itself (full exception, once in the test host; a real Kestrel host may add its own entry). Pinned by `ExceptionHandlingTests`. Buffering responses is not done.
+
 ## Code naming
 `<MODULE>.<ERROR>` upper snake case, defined once in `Domain/<Module>Errors.cs`:
 ```csharp
