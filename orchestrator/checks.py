@@ -18,7 +18,13 @@ SECRET_PATTERNS = (
     ("JWT-shaped token", re.compile(r"\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}")),
     (
         "literal password or secret",
-        re.compile(r"""(?ix)\b(?:password|pwd|\w*secret)\b["']?(?:[ \t]*=|:)\s*["']?(?P<value>[^\s"';,`]+)"""),
+        # Names may end in the keyword (`DB_PASSWORD`). After `=`, a space is skipped only when the next token
+        # is not itself an option (`Password= Port=1` is an empty password followed by an option).
+        re.compile(
+            r"""(?ix)\b\w*(?:password|pwd|secret)["']?"""
+            r"""(?:[ \t]*=(?:[ \t]+(?![^\s"';,`]*=))?|:\s*)"""
+            r"""["']?(?P<value>[^\s"';,`]+)"""
+        ),
     ),
 )
 

@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,26 @@ class SecretTests(ChecksTestCase):
                 self.write("a.txt", text)
                 self.assertEqual(["a.txt:1: literal password or secret"], self.scan())
 
+    def test_should_find_names_ending_in_password(self):
+        for text in (f"DB_{PASSWORD.upper()}=hunter2", f"db_{PASSWORD.lower()}: abc123", f"DB_{PASSWORD}= hunter2"):
+            with self.subTest(text):
+                self.write("a.txt", text)
+                self.assertEqual(["a.txt:1: literal password or secret"], self.scan())
+
+    def test_should_skip_git_ignored_files_and_use_git_ls_files(self):
+        def git(*args: str) -> None:
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+
+        try:
+            git("init", "-q")
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git not available")
+        self.write(".gitignore", "ignored.txt\n")
+        self.write("ignored.txt", PRIVATE_KEY)
+        self.write("new.txt", PRIVATE_KEY)
+        self.assertEqual([".gitignore", "new.txt"], checks._candidate_files(self.root))
+        self.assertEqual(["new.txt:1: private key header"], self.scan())
+
     def test_should_ignore_empty_values_and_placeholders(self):
         for text in (
             f"{PASSWORD}=;",
@@ -101,7 +122,11 @@ class SecretTests(ChecksTestCase):
             f"{PASSWORD}=<DB_PASSWORD>",
             "secret: ''",
             "secret:",
-            f"PASSWORD :'{PASSWORD}'",
+            f"PASSWORD: '${{X}}'",
+            f"DB_{PASSWORD.upper()}=",
+            f"DB_{PASSWORD.upper()}=${{DB_PASSWORD}}",
+            f"Server=db;{PASSWORD}= Port=1",
+            f"Server=db;{PASSWORD}=;Port=1",
         ):
             with self.subTest(text):
                 self.write("a.txt", text)
