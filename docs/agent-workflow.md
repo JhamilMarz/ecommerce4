@@ -92,7 +92,7 @@ loop: pick first `todo` task whose depends_on are all `done`
                prompt = task file + agent rules, limited --allowedTools, turn and spend caps
   paths: changes only in Allowed paths (index.json and inbox.jsonl included), else fail
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
-  gate: build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
+  gate: context (sizes, secrets) → build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
      fail → feed back only the relevant error lines (trimmed), retry ≤ 2
      retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
