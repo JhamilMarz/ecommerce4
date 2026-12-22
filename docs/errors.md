@@ -32,7 +32,9 @@ Decision: [ADR-0006](adr/0006-error-handling.md).
 | BusinessRule | 422 |
 | Unexpected (exception) | 500 |
 
-**After the response started** (headers sent, e.g. an endpoint streams and then throws) there is no Problem Details body: the status stays the one already sent and the body is cut. `GlobalExceptionHandler` does not run, so no error-log entry and no `GENERAL.UNEXPECTED`. The framework logs the exception itself (full exception, once in the test host; a real Kestrel host may add its own entry). Pinned by `ExceptionHandlingTests`. Buffering responses is not done.
+**After the response started** (headers sent, e.g. an endpoint streams and then throws) there is no Problem Details body and no `GENERAL.UNEXPECTED`: the status stays the one already sent and the connection is aborted, so the client sees a broken body. The exception is logged and stored in the error log as any unexpected one, and never reaches the framework or the server, which would log its message. Client aborts and requests rejected by the framework (4xx) are not recorded. Pinned by `ExceptionHandlingTests`. Buffering responses is not done.
+
+**Logs** of an unhandled exception have its type, the types of its inner exceptions, stack trace, method, route pattern and trace id; never a message.
 
 ## Code naming
 `<MODULE>.<ERROR>` upper snake case, defined once in `Domain/<Module>Errors.cs`:
@@ -71,7 +73,7 @@ Module codes are listed in each module `CLAUDE.md`; a generated catalog will rep
 - Table `ops.diagnostics.error_log`: `id, occurred_at, service, trace_id, tenant_id, user_id, code, method, path, exception_type, message, stack_trace`. `occurred_at` is `timestamptz`; indexes on `trace_id` and `occurred_at`.
 - `trace_id` stores the **32-character trace id**, not the full W3C id of the response (`00-<trace id>-<span id>-<flags>`): the trace id is the same in every service and in the stdout logs, so support searches by the part of the support code between the first two dashes.
 - Every service creates the table at startup (`Platform.Web`, idempotent SQL under a PostgreSQL advisory lock), because the Docker init scripts only run on an empty volume. Connection string `Ops`; `Include Error Detail` is forced off. Without the connection string, or with `ops` down, the service still runs and logs a `Warning`; when the database returns, the table is created on the next write, without a restart.
-- The exception handler records every unhandled exception (500) with method, path, exception type, message and stack trace. Requests aborted by the client are not recorded.
+- `Platform.Web` records every unhandled exception of a request (500, or after the response started) with method, path, exception type, message and stack trace. Requests aborted by the client are not recorded.
 - Written asynchronously in batches through a bounded channel; if the channel is full, entries are dropped and a warning is logged to stdout (requests never wait for the log).
 - Retention: **30 days**, purged daily by the Diagnostics module.
 - Query: superadmin `GET /api/diagnostics/errors?traceId=…`; tenant admin sees own tenant entries without stack trace.

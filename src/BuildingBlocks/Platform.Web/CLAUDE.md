@@ -18,7 +18,7 @@ app.MapModules();
 
 - `IModule`: `Name`, `AddServices(services, configuration)`, `MapEndpoints(endpoints)`. Names are unique, ignoring case. `AddModules` (once per host) and `MapModules`.
 - `ResultProblemExtensions.ToProblem(this Result)`: failed result → Problem Details with the status of its `ErrorType`. Endpoints always return `ToProblem()`, never their own `TypedResults.Problem`: `instance` and `traceId` would be missing.
-- Exceptions: `UsePlatformWeb` handles every one (500 + error log). An `IExceptionHandler` of the host never runs. Other blocks' middleware that catch a failure itself call `UnexpectedProblem.WriteAsync(httpContext)` (same 500 `GENERAL.UNEXPECTED` body as the handler) and record the error log themselves.
+- Exceptions: `UsePlatformWeb` handles every one (500 + error log; after the response started: error log + connection abort). An `IExceptionHandler` of the host never runs. Other blocks' middleware that catch a failure itself call `UnexpectedProblem.WriteAsync(httpContext)` (same 500 `GENERAL.UNEXPECTED` body as the handler) and record the error log themselves.
 - Internal extension point `IRequestIdentitySource` (visible to `Platform.Auth`): `RequestIdentityMiddleware` puts `TenantId`/`UserId` in the log scope; without a source, none.
 - `IErrorLog.Record(new UnexpectedError(code, exception) { TenantId = ... })`: queues an unexpected error; never blocks, never throws. Use it outside requests too.
 - `PlatformService`: `Name`, `BeginLogScope(logger)` for background work. Options: `Platform:ErrorLog`, `Platform:RequestLogging`, `Platform:ServiceName`.

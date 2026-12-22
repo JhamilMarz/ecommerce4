@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Platform.Web.Problems;
 
@@ -13,9 +14,21 @@ public static class UnexpectedProblem
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
+        return WriteAsync(httpContext, Create(httpContext));
+    }
+
+    /// <summary>The 500 body, with its <c>traceId</c> already set.</summary>
+    internal static ProblemDetails Create(HttpContext httpContext)
+    {
         var problem = PlatformProblems.ForStatus(StatusCodes.Status500InternalServerError);
         ProblemDetailsEnricher.Enrich(problem, httpContext);
-        httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        return problem;
+    }
+
+    /// <summary>Sends <paramref name="problem"/> with its own status.</summary>
+    internal static Task WriteAsync(HttpContext httpContext, ProblemDetails problem)
+    {
+        httpContext.Response.StatusCode = problem.Status ?? StatusCodes.Status500InternalServerError;
         return new PlatformProblemResult(problem).ExecuteAsync(httpContext);
     }
 }

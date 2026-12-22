@@ -6,9 +6,11 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Platform.SharedKernel.Results;
+using Platform.Web.ErrorLog;
 using Platform.Web.Problems;
 
 namespace Platform.Web.Tests;
@@ -154,38 +156,78 @@ public sealed class ExceptionHandlingTests
     }
 
     [Fact]
-    public async Task Should_KeepStatusAndLogException_When_EndpointThrowsAfterResponseStarted()
+    public async Task Should_CutResponseAndRecordOnce_When_EndpointThrowsAfterResponseStarted()
     {
         using var logs = new CapturingLoggerProvider();
-        await using var app = await TestApp.StartAsync(MapEndpoints, logs: logs);
-        using var client = app.GetTestClient();
+        var errorLog = new ListErrorLog();
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await TestApp.StartAsync(
+            endpoints => endpoints.MapGet("/items/{id}", async (HttpContext context) =>
+            {
+                context.Response.ContentType = "text/plain";
+                await context.Response.WriteAsync("partial", context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                await received.Task;
+                throw new InvalidOperationException(Secret, new ArgumentException(Secret));
+            }),
+            logs: logs,
+            configure: builder => builder.Services.AddSingleton<IErrorLog>(errorLog),
+            kestrel: true);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
 
         using var response = await client.GetAsync(
-            Relative("/throw-after-start"),
+            Relative("/items/42"),
             HttpCompletionOption.ResponseHeadersRead,
             TestContext.Current.CancellationToken);
+        received.SetResult();
 
-        // The exception handler cannot answer any more: status and body stay as sent, no Problem Details.
+        // The status is already sent; the body must end broken, not look complete.
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.NotEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        string text;
-        try
-        {
-            text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException)
-        {
-            text = string.Empty;
-        }
+        await Assert.ThrowsAnyAsync<HttpRequestException>(
+            () => response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
 
-        Assert.DoesNotContain("GENERAL.UNEXPECTED", text, StringComparison.Ordinal);
-        Assert.DoesNotContain(Secret, text, StringComparison.Ordinal);
+        // Waits for the request to end, so every log record is there.
+        await app.StopAsync(TestContext.Current.CancellationToken);
 
-        // The platform handler never runs (the response started): the exception is logged by the framework only.
-        var errors = logs.Entries.Where(e => e.Level >= LogLevel.Error).ToList();
-        Assert.DoesNotContain(errors, e => e.Category.EndsWith("GlobalExceptionHandler", StringComparison.Ordinal));
-        Assert.Contains(errors, e => e.Exception is InvalidOperationException { Message: Secret });
-        Assert.Equal(ExpectedFrameworkErrorLogs, errors.Count(e => e.Exception is InvalidOperationException));
+        Assert.DoesNotContain(logs.Entries, e => e.Message.Contains(Secret, StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Entries, e => e.Exception is not null);
+        var logged = Assert.Single(logs.Entries, e => e.Level >= LogLevel.Error);
+        Assert.Contains(typeof(InvalidOperationException).FullName!, logged.Message, StringComparison.Ordinal);
+        Assert.Contains(typeof(ArgumentException).FullName!, logged.Message, StringComparison.Ordinal);
+        Assert.Contains("/items/{id}", logged.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("/items/42", logged.Message, StringComparison.Ordinal);
+
+        var recorded = Assert.Single(errorLog.Errors);
+        Assert.Equal(GeneralErrorCodes.Unexpected, recorded.Code);
+        Assert.IsType<InvalidOperationException>(recorded.Exception);
+        Assert.Equal("GET", recorded.Method);
+        Assert.Equal("/items/42", recorded.Path);
+        Assert.StartsWith("00-", recorded.TraceId, StringComparison.Ordinal);
+        Assert.Contains(recorded.TraceId!, logged.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Should_LogInnerExceptionTypes_When_ExceptionIsAggregate()
+    {
+        using var logs = new CapturingLoggerProvider();
+        await using var app = await TestApp.StartAsync(
+            endpoints => endpoints.MapGet("/aggregate", string () => throw new AggregateException(
+                Secret,
+                new InvalidOperationException(Secret, new TimeoutException(Secret)),
+                new ArgumentException(Secret))),
+            logs: logs);
+        using var client = app.GetTestClient();
+
+        using var response = await client.GetAsync(Relative("/aggregate"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var error = Assert.Single(logs.Entries, e => e.Level >= LogLevel.Error);
+        Assert.Contains(
+            $"inner: {typeof(InvalidOperationException).FullName}, {typeof(ArgumentException).FullName}, "
+                + typeof(TimeoutException).FullName,
+            error.Message,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -215,18 +257,8 @@ public sealed class ExceptionHandlingTests
         }
     }
 
-    // How many times the framework logs the exception today (middleware + server); pinned on purpose.
-    private const int ExpectedFrameworkErrorLogs = 1;
-
     private static void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/throw-after-start", async (HttpContext context) =>
-        {
-            context.Response.ContentType = "text/plain";
-            await context.Response.WriteAsync("partial", TestContext.Current.CancellationToken);
-            await context.Response.Body.FlushAsync(TestContext.Current.CancellationToken);
-            throw new InvalidOperationException(Secret);
-        });
         endpoints.MapGet("/unexpected-helper", (HttpContext context) => UnexpectedProblem.WriteAsync(context));
         endpoints.MapGet("/throw", string () => throw new InvalidOperationException(Secret));
         endpoints.MapGet("/status/{status:int}", (int status) => Results.StatusCode(status));
@@ -248,6 +280,13 @@ public sealed class ExceptionHandlingTests
     }
 
     private sealed record Item(string Name);
+
+    private sealed class ListErrorLog : IErrorLog
+    {
+        public ConcurrentQueue<UnexpectedError> Errors { get; } = new();
+
+        public void Record(UnexpectedError error) => Errors.Enqueue(error);
+    }
 
     private sealed record LogEntry(string Category, LogLevel Level, string Message, Exception? Exception);
 

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
@@ -6,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Platform.Web.Tests;
 
-/// <summary>Minimal in-memory host that uses both platform entry points.</summary>
+/// <summary>Minimal host that uses both platform entry points, in memory unless a real Kestrel is asked for.</summary>
 internal static class TestApp
 {
     public static async Task<WebApplication> StartAsync(
@@ -15,10 +16,19 @@ internal static class TestApp
         string environment = "Production",
         ILoggerProvider? logs = null,
         Func<HttpContext, RequestDelegate, Task>? outer = null,
-        Action<WebApplicationBuilder>? configure = null)
+        Action<WebApplicationBuilder>? configure = null,
+        bool kestrel = false)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = environment });
-        builder.WebHost.UseTestServer();
+        if (kestrel)
+        {
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        }
+        else
+        {
+            builder.WebHost.UseTestServer();
+        }
+
         builder.Logging.ClearProviders();
         if (logs is not null)
         {

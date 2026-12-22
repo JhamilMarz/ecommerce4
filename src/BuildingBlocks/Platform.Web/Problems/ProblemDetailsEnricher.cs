@@ -30,7 +30,8 @@ internal static class ProblemDetailsEnricher
     private static bool IsW3CId(string id) =>
         id.Length == 55 && id.StartsWith("00-", StringComparison.Ordinal) && id[35] == '-' && id[52] == '-';
 
-    private static string CurrentTraceId()
+    /// <summary>The W3C id of the current request, or a new one without a W3C activity.</summary>
+    public static string CurrentTraceId()
     {
         var activity = Activity.Current;
         if (activity is { IdFormat: ActivityIdFormat.W3C, Id: { Length: > 0 } id })

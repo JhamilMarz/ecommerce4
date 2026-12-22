@@ -79,6 +79,9 @@ public static class PlatformWebExtensions
 
         app.UseExceptionHandler();
 
+        // Inside the exception handler: what it cannot answer any more must not reach it, nor the server.
+        app.UseMiddleware<StartedResponseExceptionMiddleware>();
+
         // Only runs for 4xx/5xx responses without a body, so responses already written are left alone.
         app.UseStatusCodePages(static context =>
         {
