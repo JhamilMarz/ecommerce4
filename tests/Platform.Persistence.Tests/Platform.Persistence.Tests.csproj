@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/BuildingBlocks/Platform.Persistence/Platform.Persistence.csproj" />
+    <ProjectReference Include="../../src/BuildingBlocks/Platform.Testing/Platform.Testing.csproj" />
+  </ItemGroup>
+</Project>

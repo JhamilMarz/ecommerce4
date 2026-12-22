@@ -41,8 +41,10 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - Migrations per DbContext; never edit an applied migration. Tenant schema migrations must be idempotent and expand/contract compatible (N and N+1 coexist during rollout).
 - Money: `numeric(19,4)`; exchange rates: `numeric(19,8)`; timestamps: `timestamptz` (UTC).
 - Entities needing audit implement `IAudited`; sensitive fields get `[AuditIgnore]`.
+- Module DbContexts (platform database): register only with `AddModuleDbContext<T>(configuration, "<schema>")`, `HasDefaultSchema("<schema>")` in the model; the host migrates them at startup (ADR-0013). See [Platform.Persistence](../src/BuildingBlocks/Platform.Persistence/CLAUDE.md).
+- Migration files (`**/Migrations/*.cs`) are generated code for analyzers and `dotnet format`; generate them with the local `dotnet ef` tool (`dotnet tool restore`).
 - Tenant DbContexts (schema per tenant): register only with `AddTenantDbContext<T>`, tables unqualified (no `HasDefaultSchema`, no schema in `ToTable`), open connections with `Database.OpenConnection()`, never pool them. See [Platform.MultiTenancy](../src/BuildingBlocks/Platform.MultiTenancy/CLAUDE.md).
-- PostgreSQL advisory lock keys must not repeat. Single objects use a one-key bigint constant; per-object locks use the two-key form `(namespace int, hashtext(name))`. Registry: error log schema `7310034283826852975`, `public.tenant_schema_versions` creation `5482119318840672611`, tenant schemas namespace `1414745393`. Add new keys here.
+- PostgreSQL advisory lock keys must not repeat. Single objects use a one-key bigint constant; per-object locks use the two-key form `(namespace int, hashtext(name))`. Registry: error log schema `7310034283826852975`, module schema migrations (all modules) `2817640915523378164`, `public.tenant_schema_versions` creation `5482119318840672611`, tenant schemas namespace `1414745393`. Add new keys here.
 
 ## Hosting
 - A health check enforces its own timeout, shorter than the timeout of its registration (`DatabaseHealthCheck`: 2.5 s against 3 s), or `failureStatus` can be ignored on timeout.

@@ -1,0 +1,35 @@
+# Platform.Persistence
+
+DbContexts of platform modules: one schema per module in the `platform` database, migrated by the host at startup. Rules: [ADR-0013](../../../docs/adr/0013-module-schema-migrations.md), [docs/conventions.md](../../../docs/conventions.md) (persistence).
+
+## Public API
+Namespace `Platform.Persistence`.
+
+- `services.AddModuleDbContext<TContext>(configuration, "tenants")`: the only way to register a module DbContext. Connection string `Platform` (`PersistenceExtensions.ConnectionStringName`); history table `<schema>.__EFMigrationsHistory`. Call after `AddPlatformWeb` (needs `IErrorLog`). Schema not snake_case → `ArgumentException`; same DbContext or schema twice → `InvalidOperationException`.
+  - Background service per DbContext; the host starts without waiting. Under session advisory lock `2817640915523378164` (one for all modules and instances): `CREATE SCHEMA IF NOT EXISTS`, then `MigrateAsync` when migrations are pending. No command timeout for the lock and the migrations.
+  - No connection or connection lost → `Warning` (exception type only), retry after 2 s doubling to 1 min (`TimeProvider`). Any failure on an open connection → `Error` + `IErrorLog` entry, same retries. Missing or empty connection string → one `Warning`, no attempt.
+  - `/health/ready`: check `module-schemas` answers 503 until every module schema is migrated; memory only, never waits.
+- `ModuleDbContextFactory<TContext>(schema)`: design-time factory base, so the module project is its own `dotnet ef` startup project.
+
+```csharp
+// TenantsModule.AddServices
+services.AddModuleDbContext<TenantsDbContext>(configuration, "tenants");
+// Persistence/TenantsDbContextFactory.cs
+internal sealed class TenantsDbContextFactory() : ModuleDbContextFactory<TenantsDbContext>("tenants");
+// TenantsDbContext.OnModelCreating
+modelBuilder.HasDefaultSchema("tenants");
+```
+
+## Add a migration
+Module project: `<PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />` and the factory above. Then:
+```
+dotnet tool restore
+dotnet ef migrations add <Name> --project src/Modules/<M>/Platform.Modules.<M> --context <M>DbContext --output-dir Persistence/Migrations
+```
+`**/Migrations/*.cs` is generated code (`.editorconfig`). Never edit an applied migration; expand/contract only.
+
+## Not here
+- Tenant schemas (`Platform.MultiTenancy`), audit interceptor and outbox (E08), paging.
+
+## Test
+`dotnet test tests/Platform.Persistence.Tests` (needs Docker).

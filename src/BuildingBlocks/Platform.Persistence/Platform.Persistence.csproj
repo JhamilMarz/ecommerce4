@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- EF Core provider of every platform DbContext (PostgreSQL License, ADR-0003). -->
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Platform.Persistence.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- IErrorLog for failed migrations; health checks come with its ASP.NET Core framework reference. -->
+    <ProjectReference Include="../Platform.Web/Platform.Web.csproj" />
+  </ItemGroup>
+</Project>
