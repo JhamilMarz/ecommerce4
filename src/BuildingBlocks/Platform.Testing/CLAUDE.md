@@ -30,7 +30,7 @@ In-memory RS256 key, no Keycloak, no network. Fixed `Issuer`/`Audience` constant
 ### KeycloakFixture
 Real Keycloak with the realm of `deploy/keycloak/platform-realm.json`, ~30 s. Only in tests tagged `[Trait("Category", "E2E")]` (the gate skips them), as `IClassFixture` so other runs never start it. Docker missing → `InvalidOperationException`.
 - `Image` (must match compose; a test checks it), `BaseAddress`, `Authority`; credentials generated per start: `ProvisionerSecret`, `SuperadminPassword`, `AdminPassword`.
-- `GetUserTokenAsync(user, password)` (client `platform-dev`), `GetProvisionerTokenAsync()`, `GetAdminTokenAsync()` (master realm: creates users and adds members; the provisioner cannot).
+- `GetUserTokenAsync(user, password)` (client `platform-dev`), `LogInAsync(user, password)` + `RefreshAsync(refreshToken)` (`null` on `invalid_grant`), `GetProvisionerTokenAsync()`, `GetAdminTokenAsync()` (master realm: creates users and adds members; the provisioner cannot).
 
 ## Not here
 - Test runner (only the xUnit extensibility package is referenced), fixtures of one module (keep in its test project), production helpers (keep in their building block).

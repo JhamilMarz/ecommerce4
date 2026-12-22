@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DotNet.Testcontainers.Builders;
@@ -6,6 +7,9 @@ using DotNet.Testcontainers.Containers;
 using Xunit;
 
 namespace Platform.Testing;
+
+/// <summary>Tokens of one login of a realm user.</summary>
+public sealed record KeycloakTokens(string AccessToken, string RefreshToken);
 
 /// <summary>
 /// One Keycloak container with the realm <c>platform</c> of deploy/keycloak, imported at startup. Slow (about a
@@ -100,11 +104,19 @@ public sealed class KeycloakFixture : IAsyncLifetime
     }
 
     /// <summary>Access token of a realm user through the client <c>platform-dev</c> (password grant).</summary>
-    public Task<string> GetUserTokenAsync(
+    public async Task<string> GetUserTokenAsync(
         string username,
         string password,
         CancellationToken cancellationToken = default) =>
-        RequestTokenAsync(
+        (await LogInAsync(username, password, cancellationToken)).AccessToken;
+
+    /// <summary>Access and refresh token of a realm user through the client <c>platform-dev</c> (password grant).</summary>
+    public async Task<KeycloakTokens> LogInAsync(
+        string username,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        var (status, body) = await PostTokenRequestAsync(
             Realm,
             new Dictionary<string, string>
             {
@@ -114,6 +126,31 @@ public sealed class KeycloakFixture : IAsyncLifetime
                 ["password"] = password,
             },
             cancellationToken);
+        return ReadTokens(status, body);
+    }
+
+    /// <summary>
+    /// New tokens for a refresh token of <see cref="LogInAsync"/>, or <c>null</c> when Keycloak rejects the grant
+    /// (<c>invalid_grant</c>: session ended, user or organization disabled). Any other failure throws.
+    /// </summary>
+    public async Task<KeycloakTokens?> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        var (status, body) = await PostTokenRequestAsync(
+            Realm,
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["client_id"] = DevClientId,
+                ["refresh_token"] = refreshToken,
+            },
+            cancellationToken);
+        if (status == HttpStatusCode.BadRequest && IsInvalidGrant(body))
+        {
+            return null;
+        }
+
+        return ReadTokens(status, body);
+    }
 
     /// <summary>Access token of the service account <c>platform-provisioner</c> (client credentials).</summary>
     public Task<string> GetProvisionerTokenAsync(CancellationToken cancellationToken = default) =>
@@ -170,7 +207,44 @@ public sealed class KeycloakFixture : IAsyncLifetime
         throw new InvalidOperationException($"deploy/keycloak/{RealmFileName} not found above the test output.");
     }
 
+    private static bool IsInvalidGrant(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        return json.RootElement.TryGetProperty("error", out var error) && error.GetString() == "invalid_grant";
+    }
+
+    private static KeycloakTokens ReadTokens(HttpStatusCode status, string body)
+    {
+        EnsureSuccess(status, body);
+        using var json = JsonDocument.Parse(body);
+        return new KeycloakTokens(ReadString(json, "access_token"), ReadString(json, "refresh_token"));
+    }
+
+    private static string ReadString(JsonDocument json, string property) =>
+        json.RootElement.GetProperty(property).GetString()
+            ?? throw new InvalidOperationException($"The token response has no {property}.");
+
+    private static void EnsureSuccess(HttpStatusCode status, string body)
+    {
+        if (status != HttpStatusCode.OK)
+        {
+            throw new InvalidOperationException(
+                string.Create(CultureInfo.InvariantCulture, $"Token request failed ({(int)status}): {body}"));
+        }
+    }
+
     private async Task<string> RequestTokenAsync(
+        string realm,
+        Dictionary<string, string> form,
+        CancellationToken cancellationToken)
+    {
+        var (status, body) = await PostTokenRequestAsync(realm, form, cancellationToken);
+        EnsureSuccess(status, body);
+        using var json = JsonDocument.Parse(body);
+        return ReadString(json, "access_token");
+    }
+
+    private async Task<(HttpStatusCode Status, string Body)> PostTokenRequestAsync(
         string realm,
         Dictionary<string, string> form,
         CancellationToken cancellationToken)
@@ -180,15 +254,6 @@ public sealed class KeycloakFixture : IAsyncLifetime
             new Uri(BaseAddress, $"realms/{realm}/protocol/openid-connect/token"),
             content,
             cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new InvalidOperationException(
-                string.Create(CultureInfo.InvariantCulture, $"Token request failed ({(int)response.StatusCode}): {body}"));
-        }
-
-        using var json = JsonDocument.Parse(body);
-        return json.RootElement.GetProperty("access_token").GetString()
-            ?? throw new InvalidOperationException("The token response has no access_token.");
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(cancellationToken));
     }
 }

@@ -27,6 +27,10 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     python3 orchestrator/gate.py
     ```
+    The gate skips the end-to-end tests (`Category=E2E`): they start a real Keycloak and PostgreSQL (the dev stack does not have to be up). CI runs them in its own job; locally:
+    ```bash
+    dotnet test Platform.slnx --filter "Category=E2E"
+    ```
 4. To run the host locally, give it the `Ops` connection string (error log database) through user secrets, with the `OPS_DB_PASSWORD` of `deploy/.env`:
     ```bash
     dotnet user-secrets set ConnectionStrings:Ops "Host=localhost;Port=5432;Database=ops;Username=ops;Password=<OPS_DB_PASSWORD>" --project src/Host/Platform.Host

@@ -70,6 +70,18 @@ public sealed class KeycloakFixtureTests(KeycloakFixture keycloak) : IClassFixtu
         Assert.Equal(organizationId, content.Value.GetString());
     }
 
+    [Fact]
+    public async Task Should_ReturnTokensOrNull_When_RefreshTokenIsAcceptedOrNot()
+    {
+        var session = await keycloak.LogInAsync(
+            KeycloakFixture.SuperadminUsername,
+            keycloak.SuperadminPassword,
+            Cancellation);
+
+        Assert.NotNull(await keycloak.RefreshAsync(session.RefreshToken, Cancellation));
+        Assert.Null(await keycloak.RefreshAsync("not-a-refresh-token", Cancellation));
+    }
+
     private static string NewKey() => $"t{Guid.NewGuid():N}"[..20];
 
     private static JsonElement Payload(string token)

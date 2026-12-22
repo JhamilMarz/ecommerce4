@@ -9,7 +9,7 @@ namespace Platform.Host.Tests;
 /// <summary>
 /// Host for tests. It clears the connection strings, so a developer's user secret never
 /// points a test at the development stack; a test that needs a database sets one from Platform.Testing.
-/// Tokens come from <see cref="Issuer"/>, never from Keycloak.
+/// Tokens come from <see cref="Issuer"/>, unless an end-to-end test sets <see cref="Keycloak"/>.
 /// </summary>
 public sealed class HostFactory : WebApplicationFactory<Program>
 {
@@ -17,6 +17,9 @@ public sealed class HostFactory : WebApplicationFactory<Program>
 
     /// <summary>Signs the tokens the host trusts.</summary>
     public FakeJwtIssuer Issuer { get; } = new();
+
+    /// <summary>Started real Keycloak. When set, the host trusts its realm and not <see cref="Issuer"/>.</summary>
+    public KeycloakFixture? Keycloak { get; init; }
 
     /// <summary>Client that sends a valid tenant user token.</summary>
     public HttpClient CreateAuthenticatedClient()
@@ -32,14 +35,27 @@ public sealed class HostFactory : WebApplicationFactory<Program>
         ArgumentNullException.ThrowIfNull(builder);
         builder.UseSetting("ConnectionStrings:Ops", string.Empty);
         builder.UseSetting("ConnectionStrings:Platform", string.Empty);
-        builder.UseSetting("Platform:Auth:Authority", Authority);
         builder.UseSetting("Platform:Auth:Audience", FakeJwtIssuer.Audience);
-        // Fake values: required at startup, and no host test calls the Admin API.
-        builder.UseSetting("Platform:Keycloak:BaseUrl", "https://fake-keycloak.test");
-        builder.UseSetting("Platform:Keycloak:Realm", "platform");
-        builder.UseSetting("Platform:Keycloak:ClientId", "fake-client");
-        builder.UseSetting("Platform:Keycloak:ClientSecret", "fake-value");
-        builder.ConfigureTestServices(services => services.TrustFakeJwtIssuer(Issuer));
+        if (Keycloak is null)
+        {
+            // Fake values: required at startup, and no test with the fake issuer calls the real Admin API.
+            builder.UseSetting("Platform:Auth:Authority", Authority);
+            builder.UseSetting("Platform:Keycloak:BaseUrl", "https://fake-keycloak.test");
+            builder.UseSetting("Platform:Keycloak:Realm", "platform");
+            builder.UseSetting("Platform:Keycloak:ClientId", "fake-client");
+            builder.UseSetting("Platform:Keycloak:ClientSecret", "fake-value");
+            builder.ConfigureTestServices(services => services.TrustFakeJwtIssuer(Issuer));
+        }
+        else
+        {
+            // The container speaks http, which the platform accepts only in Development.
+            builder.UseEnvironment("Development");
+            builder.UseSetting("Platform:Auth:Authority", Keycloak.Authority.ToString());
+            builder.UseSetting("Platform:Keycloak:BaseUrl", Keycloak.BaseAddress.ToString());
+            builder.UseSetting("Platform:Keycloak:Realm", KeycloakFixture.Realm);
+            builder.UseSetting("Platform:Keycloak:ClientId", KeycloakFixture.ProvisionerClientId);
+            builder.UseSetting("Platform:Keycloak:ClientSecret", Keycloak.ProvisionerSecret);
+        }
     }
 
     protected override void Dispose(bool disposing)
