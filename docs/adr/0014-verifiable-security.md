@@ -1,6 +1,6 @@
 # 0014 — Verifiable security level
 
-**Status:** Proposed (2026-12-22)
+**Status:** Accepted (2026-12-22)
 
 ## Context
 Agents write the code and nobody reads every line, so "secure" must be something a check proves. Products of the platform hold personal data, for some of them health data (clinic).
