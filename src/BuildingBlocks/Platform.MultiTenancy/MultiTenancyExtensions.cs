@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 
@@ -73,6 +74,7 @@ public static class MultiTenancyExtensions
 
         services.AddPlatformMultiTenancy();
         services.TryAddSingleton<TenantSchemaProvisioner<TContext>>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantMigrationRunner<TContext>>());
         return services;
     }
 

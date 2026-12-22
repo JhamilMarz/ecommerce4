@@ -1,0 +1,333 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Platform.Testing;
+using Platform.Web.ErrorLog;
+
+namespace Platform.MultiTenancy.Tests;
+
+public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
+{
+    private const string OldVersion = "00000000000000_old";
+
+    private static readonly string[] _keys = ["acme", "beta", "gamma"];
+
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Startup_UpgradesEveryTenantAndMarksThemReady()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null);
+
+        await WaitForAsync(() => migrator.Calls >= 3);
+
+        Assert.Equal(0, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+        Assert.Empty(errorLog.Entries);
+
+        // Ready: a later lazy request of a tenant does not call the migrator again.
+        var provisioner = host.Services.GetRequiredService<TenantSchemaProvisioner<NotesDbContext>>();
+        await provisioner.EnsureAsync(new TenantInfo(TenantIdFor("acme"), "acme"), Cancellation);
+        Assert.Equal(3, migrator.Calls);
+    }
+
+    [Fact]
+    public async Task FailingTenant_IsRecordedAndOthersAreStillUpgraded()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: "beta");
+        using var logs = new CapturingLoggerProvider();
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null, logs);
+
+        await WaitForAsync(() => migrator.Calls >= 3 && !errorLog.Entries.IsEmpty);
+
+        Assert.Equal(1, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+        Assert.Equal(1, await CountAsync(connectionString, $"last_migration = '{OldVersion}' AND tenant_key = 'beta'"));
+        var entry = Assert.Single(errorLog.Entries);
+        Assert.Equal(TenantIdFor("beta"), entry.TenantId!.Value);
+
+        var logged = Assert.Single(logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains(nameof(TenantMigrationRunner<NotesDbContext>), logged.Category, StringComparison.Ordinal);
+        Assert.Contains(TenantIdFor("beta").ToString(), logged.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            logged.Scopes.OfType<IEnumerable<KeyValuePair<string, object>>>().SelectMany(scope => scope),
+            pair => pair.Key == "TenantId" && Equals(pair.Value, TenantIdFor("beta")));
+    }
+
+    [Fact]
+    public async Task LazyRequestWhileRunnerWorks_SharesTheRunWithoutConflict()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null, blockKey: "acme");
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null);
+        await migrator.Entered.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+        var provisioner = host.Services.GetRequiredService<TenantSchemaProvisioner<NotesDbContext>>();
+
+        // The runner is stuck on acme, yet the host is up and a tenant not migrated yet is provisioned lazily.
+        await provisioner.EnsureAsync(new TenantInfo(TenantIdFor("gamma"), "gamma"), Cancellation)
+            .WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+        Assert.Equal(1, await CountAsync(connectionString, $"tenant_key = 'gamma' AND last_migration <> '{OldVersion}'"));
+
+        // A request of the tenant the runner is migrating waits for the same run.
+        var acme = provisioner.EnsureAsync(new TenantInfo(TenantIdFor("acme"), "acme"), Cancellation);
+        Assert.False(acme.IsCompleted);
+
+        migrator.Release();
+        await acme.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+        await WaitForAsync(() => migrator.CallsOf("beta") >= 1);
+
+        Assert.Equal(0, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+        Assert.Equal(1, migrator.CallsOf("acme"));
+        Assert.Equal(1, migrator.CallsOf("beta"));
+        Assert.Equal(1, migrator.CallsOf("gamma"));
+        Assert.Equal(3, migrator.Calls);
+        Assert.Empty(errorLog.Entries);
+    }
+
+    [Fact]
+    public async Task Shutdown_StopsBetweenTenantsWithoutErrors()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null, blockKey: "acme");
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null);
+        await migrator.Entered.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+
+        await host.StopAsync(Cancellation).WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+
+        // Let the tenant in flight finish: the runner must not go on with the next ones.
+        migrator.Release();
+        await WaitForCountAsync(connectionString, $"last_migration = '{OldVersion}'", expected: 2);
+        await Task.Delay(300, Cancellation);
+
+        Assert.Equal(1, migrator.Calls);
+        Assert.Equal(2, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+        Assert.Empty(errorLog.Entries);
+    }
+
+    [Fact]
+    public async Task OptionFalse_RunsNothing()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var migrator = new WrappingMigrator(failingKey: null);
+        using var host = await StartAsync(connectionString, migrator, new RecordingErrorLog(), migrateOnStartup: "false");
+
+        await Task.Delay(500, Cancellation);
+
+        Assert.Equal(0, migrator.Calls);
+        Assert.Equal(3, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+    }
+
+    [Fact]
+    public async Task EmptyDatabase_StartsAndStopsWithoutErrors()
+    {
+        var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null);
+
+        await host.StopAsync(Cancellation);
+        host.Dispose();
+
+        Assert.Equal(0, migrator.Calls);
+        Assert.Empty(errorLog.Entries);
+    }
+
+    private async Task<string> SeedOldTenantsAsync()
+    {
+        var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTenantDbContext<NotesDbContext>(connectionString);
+        await using var provider = services.BuildServiceProvider();
+        var migrator = provider.GetRequiredService<ITenantSchemaMigrator>();
+        foreach (var key in _keys)
+        {
+            await migrator.MigrateAsync<NotesDbContext>(new TenantInfo(TenantIdFor(key), key), Cancellation);
+        }
+
+        await ExecuteAsync(connectionString, $"UPDATE public.tenant_schema_versions SET last_migration = '{OldVersion}'");
+        return connectionString;
+    }
+
+    private static async Task<IHost> StartAsync(
+        string connectionString,
+        WrappingMigrator migrator,
+        RecordingErrorLog errorLog,
+        string? migrateOnStartup,
+        CapturingLoggerProvider? logs = null)
+    {
+        var builder = new HostBuilder()
+            .ConfigureAppConfiguration(configuration =>
+            {
+                if (migrateOnStartup is not null)
+                {
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Platform:MultiTenancy:MigrateOnStartup"] = migrateOnStartup,
+                    });
+                }
+            })
+            .ConfigureServices(services =>
+            {
+                services.AddLogging(logging =>
+                {
+                    if (logs is null)
+                    {
+                        logging.SetMinimumLevel(LogLevel.None);
+                        return;
+                    }
+
+                    logging.SetMinimumLevel(LogLevel.Error);
+                    logging.AddProvider(logs);
+                });
+                services.AddTenantDbContext<NotesDbContext>(connectionString);
+                services.AddSingleton<IErrorLog>(errorLog);
+                services.AddSingleton<ITenantSchemaMigrator>(provider =>
+                {
+                    migrator.Inner = new TenantSchemaMigrator(
+                        provider.GetRequiredService<IServiceScopeFactory>(),
+                        TimeProvider.System,
+                        provider.GetRequiredService<ILogger<TenantSchemaMigrator>>());
+                    return migrator;
+                });
+                services.AddTenantSchema<NotesDbContext>();
+            });
+        return await builder.StartAsync(Cancellation);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        var deadline = TimeProvider.System.GetUtcNow().AddSeconds(30);
+        while (!condition())
+        {
+            Assert.True(TimeProvider.System.GetUtcNow() < deadline, "Timed out waiting for the startup runner.");
+            await Task.Delay(50, Cancellation);
+        }
+
+        // Let the last tenant finish writing before asserting on the table.
+        await Task.Delay(200, Cancellation);
+    }
+
+    private static async Task WaitForCountAsync(string connectionString, string where, int expected)
+    {
+        var deadline = TimeProvider.System.GetUtcNow().AddSeconds(30);
+        while (await CountAsync(connectionString, where) != expected)
+        {
+            Assert.True(TimeProvider.System.GetUtcNow() < deadline, "Timed out waiting for the tenant versions.");
+            await Task.Delay(50, Cancellation);
+        }
+    }
+
+    private static Guid TenantIdFor(string key) => new(key.PadRight(16, '_')[..16].Select(c => (byte)c).ToArray());
+
+    private static async Task<int> CountAsync(string connectionString, string where)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Cancellation);
+        await using var command = new NpgsqlCommand("SELECT count(*)::int FROM public.tenant_schema_versions WHERE " + where, connection);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(Cancellation), CultureInfo.InvariantCulture);
+    }
+
+    private static async Task ExecuteAsync(string connectionString, string sql)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Cancellation);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(Cancellation);
+    }
+
+    private sealed class WrappingMigrator(string? failingKey, string? blockKey = null) : ITenantSchemaMigrator
+    {
+        private readonly ConcurrentDictionary<string, int> _callsByKey = new(StringComparer.Ordinal);
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _calls;
+
+        public TenantSchemaMigrator? Inner { get; set; }
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        /// <summary>Completes when the tenant of <c>blockKey</c> reaches the migrator.</summary>
+        public Task Entered => _entered.Task;
+
+        public int CallsOf(string key) => _callsByKey.GetValueOrDefault(key);
+
+        public void Release() => _gate.TrySetResult();
+
+        public async Task<bool> MigrateAsync<TContext>(TenantInfo tenant, CancellationToken cancellationToken = default)
+            where TContext : DbContext
+        {
+            Interlocked.Increment(ref _calls);
+            _callsByKey.AddOrUpdate(tenant.Key, 1, (_, count) => count + 1);
+            if (tenant.Key == failingKey)
+            {
+                throw new InvalidOperationException("forced tenant failure");
+            }
+
+            if (tenant.Key == blockKey)
+            {
+                _entered.TrySetResult();
+                await _gate.Task.ConfigureAwait(false);
+            }
+
+            return await Inner!.MigrateAsync<TContext>(tenant, cancellationToken);
+        }
+    }
+
+    private sealed record LogEntry(LogLevel Level, string Category, string Message, IReadOnlyList<object?> Scopes);
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider, ISupportExternalScope
+    {
+        private readonly ConcurrentQueue<LogEntry> _entries = new();
+        private IExternalScopeProvider _scopes = new LoggerExternalScopeProvider();
+
+        public IReadOnlyCollection<LogEntry> Entries => _entries;
+
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, this);
+
+        public void SetScopeProvider(IExternalScopeProvider scopeProvider) => _scopes = scopeProvider;
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CapturingLogger(string category, CapturingLoggerProvider owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => owner._scopes.Push(state);
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                var scopes = new List<object?>();
+                owner._scopes.ForEachScope((scope, list) => list.Add(scope), scopes);
+                owner._entries.Enqueue(new LogEntry(logLevel, category, formatter(state, exception), scopes));
+            }
+        }
+    }
+
+    private sealed class RecordingErrorLog : IErrorLog
+    {
+        private readonly ConcurrentQueue<UnexpectedError> _entries = new();
+
+        public ConcurrentQueue<UnexpectedError> Entries => _entries;
+
+        public void Record(UnexpectedError unexpectedError) => _entries.Enqueue(unexpectedError);
+    }
+}
