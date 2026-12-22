@@ -41,7 +41,7 @@
     {"id": "E03-T009", "file": "E03-T009-lazy-tenant-provisioning.md", "status": "done", "depends_on": ["E03-T008"]},
     {"id": "E03-T010", "file": "E03-T010-tenant-migration-runner.md", "status": "done", "depends_on": ["E03-T009"]},
     {"id": "E03-T011", "file": "E03-T011-epic-closure.md", "status": "done", "depends_on": ["E03-T001", "E03-T002", "E03-T003", "E03-T004", "E03-T005", "E03-T006", "E03-T007", "E03-T008", "E03-T009", "E03-T010"]},
-    {"id": "C-006", "file": "changes/C-006-secret-scan-skips-inbox.md", "status": "todo", "depends_on": ["E03-T011"]},
+    {"id": "C-006", "file": "changes/C-006-secret-scan-skips-inbox.md", "status": "done", "depends_on": ["E03-T011"]},
     {"id": "C-007", "file": "changes/C-007-secret-scan-patterns.md", "status": "todo", "depends_on": ["C-006"]},
     {"id": "C-008", "file": "changes/C-008-request-logging-hardening.md", "status": "todo", "depends_on": ["E03-T011"]},
     {"id": "C-009", "file": "changes/C-009-exception-after-response-started.md", "status": "todo", "depends_on": ["E03-T011"]},

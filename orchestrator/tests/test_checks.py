@@ -121,6 +121,14 @@ class SecretTests(ChecksTestCase):
         self.write(".git/config", PRIVATE_KEY)
         self.assertEqual([], self.scan())
 
+    def test_should_skip_inbox_but_scan_same_line_elsewhere(self):
+        line = f"{PASSWORD.lower()}: abc123"
+        self.write("backlog/inbox.jsonl", line)
+        self.write("backlog/other.jsonl", line)
+        allowed = checks.load_allowlist()
+        self.assertIn("backlog/inbox.jsonl", allowed)
+        self.assertEqual(["backlog/other.jsonl:1: literal password or secret"], checks.check_secrets(self.root, allowed)[1])
+
     def test_should_read_allowlist_paths_and_ignore_comments(self):
         path = self.root / "allow.txt"
         path.write_text("# comment\n\na.txt test fixture\nb/c.txt other reason\n", encoding="utf-8")
