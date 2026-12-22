@@ -18,3 +18,4 @@ Never rewrite an accepted ADR's decision: supersede it with a new one.
 | [0011](0011-module-manifest.md) | Module manifest for permissions and menus | Accepted |
 | [0012](0012-context-engineering.md) | Context engineering and serial agent orchestration | Accepted |
 | [0013](0013-module-schema-migrations.md) | Platform module schemas migrated by the host at startup | Accepted |
+| [0014](0014-verifiable-security.md) | Verifiable security level | Accepted |
