@@ -1,4 +1,5 @@
 // Fixture module for BoundaryRulesTests: compliant and violating types, never executed.
+using FluentValidation;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Platform.Modules.Beta;
 using Platform.Modules.Beta.Contracts;
@@ -31,6 +32,9 @@ namespace Platform.Modules.Alpha
         {
         }
     }
+
+    // Compliant: ArchUnitNET reports the open T of AbstractValidator<T> as a dependency without a namespace.
+    internal sealed class AlphaValidator : AbstractValidator<AlphaService>;
 
     internal sealed record UsesBetaAsField(BetaService Service);
 

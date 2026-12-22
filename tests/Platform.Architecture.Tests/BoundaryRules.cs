@@ -35,7 +35,7 @@ internal static partial class BoundaryRules
             .Should().FollowCustomCondition(
                 type => NotDependOn(
                     type,
-                    target => ModuleOrHostNamespace().IsMatch(target.Namespace.FullName)),
+                    target => ModuleOrHostNamespace().IsMatch(target.Namespace?.FullName ?? "")),
                 "not depend on Platform.Modules.* or Platform.Host")
             .WithoutRequiringPositiveResults();
 
