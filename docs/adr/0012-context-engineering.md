@@ -7,10 +7,11 @@ More context → more errors and more tokens. Development is done by agents in s
 
 ## Principles
 The flow and its prompts are a product of this repository, designed and reviewed like the code. Every change to them follows these, in this order:
-1. **Automation, not owner work.** A problem is solved in the orchestrator, the gate, the backlog validator or a prompt, never with a manual step or a reminder. The owner decides only what an agent must not decide: agent instructions (`.claude/`), architecture tests, and changes of decisions.
+1. **Automation, not owner work.** A problem is solved in the orchestrator, the gate, the backlog validator or a prompt, never with a manual step or a reminder. A stop that waits for the owner is a gap to close: whoever reports one also proposes how the flow would solve it alone. Today the owner still handles agent instructions (`.claude/`), architecture tests (until the rules task exists, see "After E04" in [agent-workflow.md](../agent-workflow.md)) and changes of decisions.
 2. **Prevent the stop.** When one task blocks, fix the cause and check all pending tasks for the same problem before the flow continues.
 3. **State in the repository.** What a later session needs is in git (docs, ADR, backlog), never in a conversation or in the memory of a tool.
 4. **Few tokens by design.** Prefer a deterministic check to a prompt, a short prompt to a long one, and no agent run when its result is already known. Efficiency is judged on the design of the flow, not on single runs.
+5. **Reusable in the next project.** The flow must start a new system from zero without meeting the same errors again. A lesson becomes a check, a prompt rule or a template of the flow, not a patch for one task; what depends on this project (paths, stack, commands) is configuration.
 
 ## Decision
 - **Layered context** L0–L4 (root `CLAUDE.md` ≤ ~80 lines, module `CLAUDE.md` ≤ ~40 lines, docs/ADRs on demand, skills on demand, task file injected). See [agent-workflow.md](../agent-workflow.md).

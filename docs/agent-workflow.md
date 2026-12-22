@@ -149,7 +149,22 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Context of a retry | gets the gate error, not the previous answer, so it diagnoses again | After E04 |
 | Findings of a blocked task | only those of the last answer survive a resume | After E04 |
 | Stop after the current task, pause and scheduled retry | only `--once` and `--max-tasks`, set at the start; a `STOP` file is not recognized and counts as a foreign change | After E04 |
+| Change of the architecture tests | no agent can do it, so a new rule or a bug in one needs the owner. Design: see "Rules task" below | After E04 |
+| Reuse in another project | paths, stack and commands of this project are in the Python code (`OWNER_ONLY`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |
 | `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill | After E04 |
+
+### Designs for after E04
+**Rules task.** The danger is an agent that relaxes a rule to pass its own code, so separate the two instead of asking the owner:
+- Front matter `rules: true`. The validator accepts the architecture tests only in such a task, and accepts no path outside them there. Every other task keeps the ban.
+- Check against relaxing, without tokens: the gate also runs the fixtures and tests of the last commit against the new rules. A violation that was detected before must still be detected.
+- When a task fails because of a bug in a rule, the implementer reports a `blocker` with the fix. The orchestrator sets the changes of the task aside, runs a rules task (own agent, review and commit) and then resumes the first task.
+- New project: the folder does not exist yet, so there is nothing to compare. The first epic creates it with a rules task before the first module, and the same checks apply from then on.
+
+**Reusable flow.** Separate the engine from the project:
+- One configuration file with rule paths, gate steps, allowed commands and size limits; the Python code names no path or tool of this project.
+- The configuration also maps a kind of change to the paths it needs (endpoint: host tests), and the validator checks it. Today only the `new-task` skill says so.
+- A template repository with the engine, prompts, skills, an empty backlog and the first epic (skeleton, gate, rules task).
+- Proof: the template builds a small system from zero without a stop.
 
 ## Skills (`.claude/skills/`, created in E01)
 - `new-slice` — scaffold a feature folder from the golden slice.
