@@ -167,6 +167,97 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         Assert.Empty(errorLog.Entries);
     }
 
+    [Fact]
+    public async Task Directory_RecordedTenantsFirstThenTheOthersOnce()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        var directory = new FakeDirectory(Tenant("delta"), Tenant("acme"), Tenant("delta"));
+        using var logs = new CapturingLoggerProvider();
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null, logs, directory);
+
+        await RunnerDoneAsync(host);
+
+        Assert.Equal(["acme", "beta", "gamma", "delta"], migrator.Keys);
+        Assert.Equal(1, await CountAsync(connectionString, $"tenant_key = 'delta' AND tenant_id = '{TenantIdFor("delta")}'"));
+        await ExecuteAsync(connectionString, "SELECT * FROM t_delta.\"__EFMigrationsHistory\"");
+        Assert.Empty(errorLog.Entries);
+        // Only the runner: EF Core logs its own error when it probes the history table of a new schema.
+        Assert.DoesNotContain(
+            logs.Entries,
+            e => e.Category.Contains(nameof(TenantMigrationRunner<NotesDbContext>), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectoryFails_IsRecordedAndRecordedTenantsAreUpgraded(bool timeout)
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        Exception failure = timeout ? new TaskCanceledException("forced timeout") : new InvalidOperationException("forced");
+        using var logs = new CapturingLoggerProvider();
+        using var host = await StartAsync(
+            connectionString, migrator, errorLog, migrateOnStartup: null, logs, new FakeDirectory(failure));
+
+        await RunnerDoneAsync(host);
+
+        Assert.Equal(0, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+        var entry = Assert.Single(errorLog.Entries);
+        Assert.Equal("GENERAL.UNEXPECTED", entry.Code);
+        Assert.Null(entry.TenantId);
+        var logged = Assert.Single(logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains(nameof(TenantMigrationRunner<NotesDbContext>), logged.Category, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DirectoryConflicts_AreSkippedWithAWarningOfIds()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        var directory = new FakeDirectory(
+            new TenantInfo(TenantIdFor("acme"), "other_key"),
+            new TenantInfo(TenantIdFor("delta"), "beta"));
+        using var logs = new CapturingLoggerProvider();
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null, logs, directory);
+
+        await RunnerDoneAsync(host);
+
+        Assert.Equal(["acme", "beta", "gamma"], migrator.Keys);
+        Assert.Empty(errorLog.Entries);
+        var warnings = logs.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains(TenantIdFor("acme").ToString(), warnings[0], StringComparison.Ordinal);
+        Assert.Contains(TenantIdFor("delta").ToString(), warnings[1], StringComparison.Ordinal);
+        Assert.Contains(TenantIdFor("beta").ToString(), warnings[1], StringComparison.Ordinal);
+        Assert.DoesNotContain(warnings, message => message.Contains("other_key", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ShutdownWhileDirectoryAnswers_StopsWithoutErrors()
+    {
+        var connectionString = await SeedOldTenantsAsync();
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        var directory = new FakeDirectory();
+        directory.Hang();
+        using var logs = new CapturingLoggerProvider();
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null, logs, directory);
+        await directory.Entered.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+
+        await host.StopAsync(Cancellation).WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+        await RunnerDoneAsync(host);
+
+        Assert.Equal(3, migrator.Calls);
+        Assert.Empty(errorLog.Entries);
+        Assert.Empty(logs.Entries);
+    }
+
+    private static TenantInfo Tenant(string key) => new(TenantIdFor(key), key);
+
     private async Task<string> SeedOldTenantsAsync()
     {
         var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
@@ -189,7 +280,8 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         WrappingMigrator migrator,
         RecordingErrorLog errorLog,
         string? migrateOnStartup,
-        CapturingLoggerProvider? logs = null)
+        CapturingLoggerProvider? logs = null,
+        ITenantDirectory? directory = null)
     {
         var builder = new HostBuilder()
             .ConfigureAppConfiguration(configuration =>
@@ -212,9 +304,14 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
                         return;
                     }
 
-                    logging.SetMinimumLevel(LogLevel.Error);
+                    logging.SetMinimumLevel(LogLevel.Warning);
                     logging.AddProvider(logs);
                 });
+                if (directory is not null)
+                {
+                    services.AddSingleton(directory);
+                }
+
                 services.AddTenantDbContext<NotesDbContext>(connectionString);
                 services.AddSingleton<IErrorLog>(errorLog);
                 services.AddSingleton<ITenantSchemaMigrator>(provider =>
@@ -282,6 +379,9 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
 
         public int CallsOf(string key) => _callsByKey.GetValueOrDefault(key);
 
+        /// <summary>Tenant keys in the order of the calls.</summary>
+        public ConcurrentQueue<string> Keys { get; } = new();
+
         public void Release() => _gate.TrySetResult();
 
         public async Task<bool> MigrateAsync<TContext>(TenantInfo tenant, CancellationToken cancellationToken = default)
@@ -289,6 +389,7 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         {
             Interlocked.Increment(ref _calls);
             _callsByKey.AddOrUpdate(tenant.Key, 1, (_, count) => count + 1);
+            Keys.Enqueue(tenant.Key);
             if (tenant.Key == failingKey)
             {
                 throw new InvalidOperationException("forced tenant failure");
@@ -301,6 +402,39 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
             }
 
             return await Inner!.MigrateAsync<TContext>(tenant, cancellationToken);
+        }
+    }
+
+    private sealed class FakeDirectory : ITenantDirectory
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<IReadOnlyList<TenantInfo>> _answer = new();
+
+        public FakeDirectory(params TenantInfo[] tenants)
+        {
+            Tenants = tenants;
+            _answer.SetResult(tenants);
+        }
+
+        public FakeDirectory(Exception failure)
+        {
+            Tenants = [];
+            _answer.SetException(failure);
+        }
+
+        private IReadOnlyList<TenantInfo> Tenants { get; }
+
+        private bool Hangs { get; set; }
+
+        public Task Entered => _entered.Task;
+
+        /// <summary>The answer never comes and the token is ignored.</summary>
+        public void Hang() => Hangs = true;
+
+        public Task<IReadOnlyList<TenantInfo>> ListAsync(CancellationToken cancellationToken)
+        {
+            _entered.TrySetResult();
+            return Hangs ? new TaskCompletionSource<IReadOnlyList<TenantInfo>>().Task : _answer.Task;
         }
     }
 

@@ -18,13 +18,13 @@ Namespace `Platform.MultiTenancy`.
   - A failing migration propagates; the version row stays; the next run resumes. No migrations in `TContext` → `InvalidOperationException`.
   - `public.tenant_schema_versions` (product DB): `schema_name`, `db_context` (type name), `tenant_id`, `tenant_key`, `last_migration`, `migrated_at`; PK (`schema_name`, `db_context`).
 - Lazy provisioning, opt-in: `services.AddTenantSchema<TContext>()` + `app.UseTenantSchema<TContext>()` after authentication (needs `IErrorLog`). No tenant → untouched. Ready schemas in memory: later requests do no I/O. Concurrent first requests share one `MigrateAsync`. Failure → 500 `GENERAL.UNEXPECTED` + error log entry, not marked ready, next request retries.
-- Startup runner: `AddTenantSchema<TContext>()` also registers a `BackgroundService`. One pass at startup, one tenant at a time, over the tenants of `TContext` in `public.tenant_schema_versions`, through the same provisioner (locks, ready set) as lazy provisioning. A failing tenant → `Error` log + `IErrorLog` entry with `TenantId`; the rest continue. Stops between tenants on shutdown. `Platform:MultiTenancy:MigrateOnStartup` (default true); false → nothing runs. Tenants never provisioned have no row, so only lazy provisioning reaches them.
+- Startup runner: `AddTenantSchema<TContext>()` also registers a `BackgroundService`. One pass at startup, one tenant at a time, over the tenants of `TContext` in `public.tenant_schema_versions`, through the same provisioner (locks, ready set) as lazy provisioning. A failing tenant → `Error` log + `IErrorLog` entry with `TenantId`; the rest continue. Stops between tenants on shutdown. `Platform:MultiTenancy:MigrateOnStartup` (default true); false → nothing runs. Tenants never provisioned have no row: only a directory or lazy provisioning reaches them.
+- `ITenantDirectory` (optional, host registers it): `ListAsync(ct)` → every tenant. The runner migrates recorded tenants first, then the others of the directory, once per id. Same id with another key, or same key with another id → skipped, `Warning`. Directory fails → `Error` log + `IErrorLog` entry.
 
 ```csharp
 builder.Services.AddTenantDbContext<ProductsDbContext>(connectionString);
 await using var scope = scopeFactory.CreateTenantScope(tenant);   // background job
 var db = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
-await migrator.MigrateAsync<ProductsDbContext>(tenant, ct);       // provisioning / startup runner
 ```
 
 ## Rules
