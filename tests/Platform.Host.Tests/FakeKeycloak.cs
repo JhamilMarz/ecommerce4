@@ -13,6 +13,7 @@ namespace Platform.Host.Tests;
 public sealed class FakeKeycloak : HttpMessageHandler
 {
     private readonly ConcurrentQueue<string> _creations = new();
+    private readonly ConcurrentQueue<Guid> _organizationRequests = new();
 
     /// <summary>Organizations by alias.</summary>
     public ConcurrentDictionary<string, Guid> Organizations { get; } = new(StringComparer.Ordinal);
@@ -22,6 +23,15 @@ public sealed class FakeKeycloak : HttpMessageHandler
 
     /// <summary>Runs before an organization is created; a test can hold the request here.</summary>
     public Func<Task> OnCreate { get; set; } = () => Task.CompletedTask;
+
+    /// <summary>Ids of the disabled organizations.</summary>
+    public ConcurrentDictionary<Guid, bool> Disabled { get; } = new();
+
+    /// <summary>Id of every request about one organization.</summary>
+    public IReadOnlyCollection<Guid> OrganizationRequests => _organizationRequests;
+
+    /// <summary>While true, every request about one organization fails.</summary>
+    public bool Failing { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
@@ -36,6 +46,8 @@ public sealed class FakeKeycloak : HttpMessageHandler
                 Json(new JsonObject { ["access_token"] = "fake", ["expires_in"] = 300 }),
             ("POST", "/admin/realms/platform/organizations") => await CreateAsync(request, cancellationToken),
             ("GET", "/admin/realms/platform/organizations") => Search(uri),
+            (_, var path) when path.StartsWith("/admin/realms/platform/organizations/", StringComparison.Ordinal) =>
+                await OrganizationAsync(request, Guid.Parse(path[(path.LastIndexOf('/') + 1)..]), cancellationToken),
             _ => new HttpResponseMessage(HttpStatusCode.NotImplemented),
         };
     }
@@ -59,6 +71,46 @@ public sealed class FakeKeycloak : HttpMessageHandler
         var response = new HttpResponseMessage(HttpStatusCode.Created);
         response.Headers.Location = new Uri($"{request.RequestUri}/{id}");
         return response;
+    }
+
+    // GET and PUT of one organization.
+    private async Task<HttpResponseMessage> OrganizationAsync(
+        HttpRequestMessage request,
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        _organizationRequests.Enqueue(id);
+        if (Failing)
+        {
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }
+
+        if (!Organizations.Values.Contains(id))
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        if (request.Method == HttpMethod.Get)
+        {
+            return Json(new JsonObject { ["id"] = id, ["enabled"] = !Disabled.ContainsKey(id) });
+        }
+
+        if (request.Method != HttpMethod.Put)
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotImplemented);
+        }
+
+        var body = await request.Content!.ReadFromJsonAsync<JsonObject>(cancellationToken);
+        if (body!["enabled"]!.GetValue<bool>())
+        {
+            Disabled.TryRemove(id, out _);
+        }
+        else
+        {
+            Disabled[id] = true;
+        }
+
+        return new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
     private HttpResponseMessage Search(Uri uri)

@@ -3,9 +3,11 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Keycloak;
+using Platform.Modules.Tenants.Features.ActivateTenant;
 using Platform.Modules.Tenants.Features.CreateTenant;
 using Platform.Modules.Tenants.Features.GetTenant;
 using Platform.Modules.Tenants.Features.ListTenants;
+using Platform.Modules.Tenants.Features.SuspendTenant;
 using Platform.Modules.Tenants.Organizations;
 using Platform.Modules.Tenants.Persistence;
 using Platform.Persistence;
@@ -39,5 +41,7 @@ public sealed class TenantsModule : IModule
         endpoints.MapCreateTenant();
         endpoints.MapGetTenant();
         endpoints.MapListTenants();
+        endpoints.MapSuspendTenant();
+        endpoints.MapActivateTenant();
     }
 }

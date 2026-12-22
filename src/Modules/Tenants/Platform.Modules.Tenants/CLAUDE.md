@@ -21,6 +21,8 @@ Features use `Organizations/ITenantOrganizations`, never HTTP. Settings `Platfor
 - Handler tests: `tests/Platform.Modules.Tenants.Tests/Features/CreateTenant` (`TenantsDatabase` fixture).
 - Endpoint tests: `tests/Platform.Host.Tests/Tenants` (`PlatformApi` fixture: real host, `FakeKeycloak`), with the table of invalid fields.
 
+Status changes (`SuspendTenant`, `ActivateTenant`): Keycloak first, then the database, both idempotent.
+
 Queries: copy `Features/ListTenants` (paged `GET /api/tenants`: `AsNoTracking`, DTO selected in the query).
 
 ## Migrations
