@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Platform.Testing;
 using Platform.Web;
 using Platform.Web.ErrorLog;
@@ -125,6 +126,24 @@ public sealed class ModuleSchemaMigratorTests(PostgresFixture postgres)
         Assert.True(Migrator<AlphaDbContext>(host).IsMigrated);
         Assert.Equal(2, MigratorLogs(logs).Count);
         Assert.Empty(errorLog.Entries);
+    }
+
+    [Fact]
+    public async Task WrongPassword_IsLoggedAsErrorAndRecorded()
+    {
+        var target = new NpgsqlConnectionStringBuilder(await postgres.CreateDatabaseAsync(Cancellation));
+        target.Password += "-wrong";
+        var connectionString = target.ConnectionString;
+        var errorLog = new RecordingErrorLog();
+        using var logs = new CapturingLoggerProvider();
+        using var time = new SignalingTimeProvider();
+        using var host = await StartAsync(connectionString, errorLog, logs, time);
+
+        await time.WaitForTimerAsync();
+
+        Assert.Equal(LogLevel.Error, Assert.Single(MigratorLogs(logs)).Level);
+        Assert.Equal("GENERAL.UNEXPECTED", Assert.Single(errorLog.Entries).Code);
+        Assert.False(Migrator<AlphaDbContext>(host).IsMigrated);
     }
 
     [Theory]

@@ -64,7 +64,7 @@ public sealed class KeycloakClientTests
         using var app = new KeycloakTestApp();
         app.RespondToAdmin = (request, _) => Task.FromResult(new HttpResponseMessage(
             request.Authorization == "Bearer stub-token-1" ? HttpStatusCode.Unauthorized : HttpStatusCode.Created));
-        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""{"name":"stub"}"""));
+        using var stream = new NonSeekableStream(Encoding.UTF8.GetBytes("""{"name":"stub"}"""));
         using var content = new StreamContent(stream);
 
         using var response = await app.Client.PostAsync("organizations", content, Cancellation);
@@ -73,6 +73,22 @@ public sealed class KeycloakClientTests
         Assert.Equal(2, app.TokenEndpoint.Requests.Count);
         Assert.Equal(["""{"name":"stub"}""", """{"name":"stub"}"""], app.AdminApi.Requests.Select(r => r.Body));
         Assert.Equal("Bearer stub-token-2", app.AdminApi.Requests.Last().Authorization);
+    }
+
+    /// <summary>Guards the test above: without buffering in the client, the stub cannot receive the body twice.</summary>
+    [Fact]
+    public async Task Stub_UnbufferedNonSeekableBody_CannotBeSentTwice()
+    {
+        using var app = new KeycloakTestApp();
+        using var invoker = new HttpMessageInvoker(app.AdminApi, disposeHandler: false);
+        using var stream = new NonSeekableStream("stub"u8.ToArray());
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://keycloak:8080/")
+        {
+            Content = new StreamContent(stream),
+        };
+        using var first = await invoker.SendAsync(request, Cancellation);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => invoker.SendAsync(request, Cancellation));
     }
 
     [Fact]

@@ -29,10 +29,24 @@ internal sealed class StubHandler(
             request.Method,
             request.RequestUri!.AbsoluteUri,
             request.Headers.Authorization?.ToString(),
-            request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken));
+            request.Content is null ? null : await ReadWithoutBufferingAsync(request.Content, cancellationToken));
         Requests.Enqueue(sent);
         return await respond(sent, cancellationToken);
     }
+
+    // Like a socket: writes the content out. ReadAsStringAsync would buffer it and hide a body that cannot be resent.
+    private static async Task<string> ReadWithoutBufferingAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        using var wire = new MemoryStream();
+        await content.CopyToAsync(wire, cancellationToken);
+        return Encoding.UTF8.GetString(wire.ToArray());
+    }
+}
+
+/// <summary>A body that can be read only once: forward-only, no length.</summary>
+internal sealed class NonSeekableStream(byte[] bytes) : MemoryStream(bytes)
+{
+    public override bool CanSeek => false;
 }
 
 internal sealed class CapturingLoggerProvider : ILoggerProvider

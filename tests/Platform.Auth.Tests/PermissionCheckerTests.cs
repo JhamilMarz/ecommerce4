@@ -71,9 +71,19 @@ public sealed class PermissionCheckerTests
         var source = new CountingSource { Gate = gate.Task };
         await using var provider = Build(source);
 
+        using var inFlight = new CountdownEvent(10);
         var checks = Enumerable.Range(0, 10)
-            .Select(_ => Task.Run(() => Check(provider, _tenantA, [_roleId], Permission), TestContext.Current.CancellationToken))
+            .Select(_ => Task.Run(
+                () =>
+                {
+                    // Returns once the check is suspended on the pending source call.
+                    var check = Check(provider, _tenantA, [_roleId], Permission);
+                    inFlight.Signal();
+                    return check;
+                },
+                TestContext.Current.CancellationToken))
             .ToArray();
+        Assert.True(inFlight.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         await source.Started.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         gate.SetResult();
         var results = await Task.WhenAll(checks);
