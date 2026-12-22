@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Platform.SharedKernel.Results;
 
 namespace Platform.Host.Tests;
@@ -67,10 +70,24 @@ public sealed class AuthTests(HostFactory factory)
     [InlineData("Platform:Auth:Audience")]
     public async Task Should_FailStartupNamingTheKey_When_AuthOptionIsMissing(string key)
     {
-        await using var host = factory.WithWebHostBuilder(builder => builder.UseSetting(key, string.Empty));
+        // The validator is taken out of the startup and run here: when the startup itself fails, WebApplicationFactory
+        // may read the services of the host after their disposal and report that instead of the real error.
+        ServiceDescriptor? startupValidator = null;
+        await using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting(key, string.Empty);
+            builder.ConfigureTestServices(services =>
+            {
+                startupValidator = services.Single(service => service.ServiceType == typeof(IStartupValidator));
+                services.Remove(startupValidator);
+            });
+        });
+        var validator = (IStartupValidator)ActivatorUtilities.CreateInstance(
+            host.Services,
+            startupValidator!.ImplementationType!);
 
-        var exception = Assert.ThrowsAny<Exception>(() => host.CreateClient());
+        var exception = Assert.Throws<OptionsValidationException>(validator.Validate);
 
-        Assert.Contains(key, exception.ToString(), StringComparison.Ordinal);
+        Assert.Contains(key, exception.Message, StringComparison.Ordinal);
     }
 }

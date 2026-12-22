@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Console;
+using Platform.Web.ErrorLog;
 using Platform.Web.Logging;
 
 namespace Platform.Web.Tests;
@@ -157,8 +158,15 @@ public sealed partial class LoggingTests
     public async Task Should_WriteNoInformationLine_When_RequestIsNormal()
     {
         using var logs = new JsonLoggerProvider();
-        await using var app = await StartAsync(logs, endpoints => endpoints.MapGet("/ok", () => Results.Ok()));
-        logs.Lines.Clear();
+
+        // With another store the background schema initializer stays silent; its warning could arrive at any time.
+        // The manual clock keeps a busy machine from causing a slow request warning.
+        await using var app = await StartAsync(
+            logs,
+            endpoints => endpoints.MapGet("/ok", () => Results.Ok()),
+            builder => builder.Services
+                .AddSingleton<IErrorLogStore>(new FakeErrorLogStore())
+                .AddSingleton<TimeProvider>(new ManualTimeProvider()));
 
         await GetAsync(app, "/ok");
 
