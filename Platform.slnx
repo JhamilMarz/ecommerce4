@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/BuildingBlocks/">
     <Project Path="src/BuildingBlocks/Platform.Auth/Platform.Auth.csproj" />
+    <Project Path="src/BuildingBlocks/Platform.Keycloak/Platform.Keycloak.csproj" />
     <Project Path="src/BuildingBlocks/Platform.MultiTenancy/Platform.MultiTenancy.csproj" />
     <Project Path="src/BuildingBlocks/Platform.Persistence/Platform.Persistence.csproj" />
     <Project Path="src/BuildingBlocks/Platform.SharedKernel/Platform.SharedKernel.csproj" />
@@ -14,6 +15,7 @@
     <Project Path="tests/Platform.Architecture.Tests/Platform.Architecture.Tests.csproj" />
     <Project Path="tests/Platform.Auth.Tests/Platform.Auth.Tests.csproj" />
     <Project Path="tests/Platform.Host.Tests/Platform.Host.Tests.csproj" />
+    <Project Path="tests/Platform.Keycloak.Tests/Platform.Keycloak.Tests.csproj" />
     <Project Path="tests/Platform.MultiTenancy.Tests/Platform.MultiTenancy.Tests.csproj" />
     <Project Path="tests/Platform.Persistence.Tests/Platform.Persistence.Tests.csproj" />
     <Project Path="tests/Platform.SharedKernel.Tests/Platform.SharedKernel.Tests.csproj" />
