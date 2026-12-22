@@ -89,6 +89,7 @@ class FakeRunner:
         self.failures = failures or {}
         self.hits = hits
         self.commands: list[list[str]] = []
+        self.rerun: tuple[int, str] | None = None  # The answer of the second `dotnet test`.
 
     @property
     def executed(self) -> list[str]:
@@ -97,6 +98,8 @@ class FakeRunner:
     def __call__(self, command: list[str], directory: Path) -> tuple[int, str]:
         self.commands.append(command)
         name = command[1]
+        if name == "test" and self.rerun and self.executed.count("test") > 1:
+            return self.rerun
         if name in self.failures:
             return 1, self.failures[name].replace("{root}", str(directory))
         if name == "test":
@@ -202,6 +205,44 @@ class GateTests(unittest.TestCase):
         self.assertIn("[FATAL ERROR]", lines[0])
         self.assertTrue(lines[1].startswith("No test is available in tests/bin/T.dll"))
 
+    def test_should_pass_and_name_flaky_tests_when_they_pass_again(self):
+        runner = FakeRunner({"test": TEST_OUTPUT})
+        runner.rerun = (0, "")
+        write_report = FakeRunner()
+
+        def run(command: list[str], directory: Path) -> tuple[int, str]:
+            if "--results-directory" in command:
+                write_report(command, directory)
+            return runner(command, directory)
+
+        result = gate.run_gate(run, self.root)
+        methods = ("T.FailTests.Should_Equal", "T.FailTests.Should_Throw")
+        self.assertEqual(gate.GateResult(True, None, "", methods), result)
+        rerun = [command for command in runner.commands if command[1] == "test"][1]
+        self.assertEqual("|".join(f"FullyQualifiedName={name}" for name in methods), rerun[rerun.index("--filter") + 1])
+        self.assertNotIn("--collect", rerun)
+
+    def test_should_return_first_failure_when_tests_fail_again(self):
+        runner = FakeRunner({"test": TEST_OUTPUT})
+        runner.rerun = (1, "other output")
+        result = self.run_gate(runner)
+        self.assertEqual((False, "tests", ()), (result.passed, result.step, result.flaky))
+        self.assertIn("Failed T.FailTests.Should_Equal [23 ms]", result.output)
+
+    def test_should_not_run_tests_again_when_a_rerun_makes_no_sense(self):
+        many = "".join(f"  Failed T.A{number} [1 ms]\n" for number in range(gate.MAX_RERUN_TESTS + 1))
+        cases = {
+            "crash": "  Failed T.A [1 ms]\n" + CRASH_OUTPUT,
+            "too many": many,
+            "unknown name": "  Failed a display name [1 ms]\n",
+            "nothing recognized": "unrecognized failure",
+        }
+        for name, output in cases.items():
+            with self.subTest(name):
+                runner = FakeRunner({"test": output})
+                self.assertFalse(self.run_gate(runner).passed)
+                self.assertEqual(1, runner.executed.count("test"))
+
     def test_should_keep_later_tests_visible_when_a_message_is_long(self):
         long_message = "\n".join(f"line {number}" for number in range(200))
         output = f"  Failed T.A [1 ms]\n  Error Message:\n{long_message}\n  Stack Trace:\n  Failed T.B [1 ms]\n"
@@ -241,7 +282,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertLessEqual(len(lines), 60)
         self.assertEqual("orchestrator tests: FAILED", lines[5])
-        self.assertEqual("... 447 more lines", lines[-1])
+        self.assertEqual("... 450 more lines", lines[-1])
 
     def test_should_report_failure_when_command_does_not_exist(self):
         code, output = gate.run_command(["command-that-does-not-exist"], self.root)

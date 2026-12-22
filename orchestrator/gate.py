@@ -26,6 +26,8 @@ DOTNET_ENVIRONMENT = {"MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_TELEMETRY_OPTO
 MAX_LINES = 60
 MAX_LINES_PER_TEST = 15
 FALLBACK_LINES = 20
+# More failed tests than this are a real problem, not a flaky test, so they are not run again.
+MAX_RERUN_TESTS = 3
 
 # Receives a command and its working directory; returns the exit code and the combined output.
 Runner = Callable[[list[str], Path], tuple[int, str]]
@@ -35,6 +37,7 @@ class GateResult(NamedTuple):
     passed: bool
     step: str | None  # The failed step; None when every step passed.
     output: str
+    flaky: tuple[str, ...] = ()  # Tests that failed and then passed when they ran again.
 
 
 def run_command(command: list[str], directory: Path) -> tuple[int, str]:
@@ -59,6 +62,7 @@ def run_command(command: list[str], directory: Path) -> tuple[int, str]:
 DIAGNOSTIC = re.compile(r"(^|: )(error|warning)\b", re.IGNORECASE)
 PROJECT_SUFFIX = re.compile(r"\s+\[[^\[\]]+\.(?:\w*proj|slnx?)\]$")
 FAILED_TEST = re.compile(r"^\s+Failed \S.* \[[^\]]+\]$")
+FAILED_TEST_METHOD = re.compile(r"^\s+Failed ([\w.+]+)(?:\(.*\))? \[[^\]]+\]$")
 TEST_SECTION_END = re.compile(r"^(\s+Standard (Output|Error) Messages:|(Failed|Passed|Skipped)!\s+-|\[xUnit\.net )")
 SOURCE_FRAME = re.compile(r"^\s*at .+ in .+:line \d+$")
 TEST_RUN_ERROR = re.compile(r"\[FATAL ERROR\]|^No test is available in|test run was aborted|Test host process crashed")
@@ -131,7 +135,21 @@ def _command_step(command: list[str], trim: Callable[[str], list[str]]):
     return run
 
 
+def _rerun_filter(output: str) -> tuple[list[str], str] | None:
+    """Return the failed test methods and the filter that selects them; None when running them again makes no sense."""
+    lines = output.splitlines()
+    failed = [line for line in lines if FAILED_TEST.match(line)]
+    matches = [FAILED_TEST_METHOD.match(line) for line in failed]
+    methods = _unique(match[1] for match in matches if match)
+    if not methods or None in matches or len(methods) > MAX_RERUN_TESTS:
+        return None
+    if any(TEST_RUN_ERROR.search(line) for line in lines):
+        return None
+    return methods, "|".join(f"FullyQualifiedName={method}" for method in methods)
+
+
 def _run_tests(runner: Runner, root: Path) -> tuple[bool, list[str]]:
+    """Run the tests, and the failed ones once more; when it passes, the lines are the names of the flaky tests."""
     results = root / RESULTS_DIRECTORY
     # Each run writes to a new subfolder, so old reports would be merged with the new ones.
     if results.exists():
@@ -142,7 +160,16 @@ def _run_tests(runner: Runner, root: Path) -> tuple[bool, list[str]]:
         "--collect", "XPlat Code Coverage",
         "--results-directory", str(results),
     ]  # fmt: skip
-    return _command_step(command, trim_tests)(runner, root)
+    code, output = runner(command, root)
+    if code == 0:
+        return True, []
+    if rerun := _rerun_filter(output):
+        methods, selection = rerun
+        # Without coverage: the first run already wrote the reports of every test project.
+        code, _ = runner(["dotnet", "test", SOLUTION, "--no-build", "--nologo", "--filter", selection], root)
+        if code == 0:
+            return True, methods
+    return False, trim_tests(output)
 
 
 def _check_coverage(_: Runner, root: Path) -> tuple[bool, list[str]]:
@@ -173,7 +200,7 @@ STEPS = (
 )
 
 # Leaves room for the step lines, so that everything printed fits in MAX_LINES.
-MAX_OUTPUT_LINES = MAX_LINES - len(STEPS)
+MAX_OUTPUT_LINES = MAX_LINES - len(STEPS) - MAX_RERUN_TESTS
 
 
 def run_gate(
@@ -182,14 +209,17 @@ def run_gate(
     on_passed: Callable[[str], None] = lambda step: None,
 ) -> GateResult:
     """Run the steps in order; return the first failed one with its trimmed output."""
+    flaky: tuple[str, ...] = ()
     for step, run in STEPS:
         passed, lines = run(runner, root)
+        if passed and run is _run_tests:
+            flaky = tuple(lines)
         if not passed:
             # Repository-relative paths are shorter and match the paths used in tasks.
             relative = [line.replace(f"{root}{os.sep}", "") for line in lines]
-            return GateResult(False, step, "\n".join(_limit(relative, MAX_OUTPUT_LINES)))
+            return GateResult(False, step, "\n".join(_limit(relative, MAX_OUTPUT_LINES)), flaky)
         on_passed(step)
-    return GateResult(True, None, "")
+    return GateResult(True, None, "", flaky)
 
 
 def stop_build_servers() -> None:
@@ -208,6 +238,8 @@ def stop_build_servers() -> None:
 
 def main() -> int:
     result = run_gate(on_passed=lambda step: print(f"{step}: ok", flush=True))
+    for test in result.flaky:
+        print(f"flaky test, it failed once and then passed: {test}")
     if not result.passed:
         print(f"{result.step}: FAILED")
         print(result.output)

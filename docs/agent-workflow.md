@@ -68,6 +68,7 @@ Change tasks use the same format with `epic: changes`, live in `backlog/changes/
 | `implementer` | `unparsed` | last 40 lines of an answer without a valid block |
 | `reviewer` | `review-note` | `notes` of the review JSON |
 | `orchestrator` | `process` | each distinct permission denial of the task |
+| `orchestrator` | `defect` | each flaky test the gate found |
 
 `path` is `""` when the finding has no file.
 
@@ -93,6 +94,7 @@ loop: pick first `todo` task whose depends_on are all `done`
   paths: changes only in Allowed paths (index.json and inbox.jsonl included), else fail
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
   gate: context (sizes, secrets) → build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
+     1 to 3 failed tests run once more; if they pass, the gate continues and each one goes to the inbox as flaky
      fail → feed back only the relevant error lines (trimmed), retry ≤ 2
      retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
@@ -103,7 +105,7 @@ loop: pick first `todo` task whose depends_on are all `done`
 ```
 The owner only intervenes on `blocked` and `approval`.
 
-- `blocked`: the failure file has the last error and the last answer of the implementer.
+- `blocked`: the failure file has the last error and the last answer of the implementer. The changes stay in the working tree. When the cause was outside the task, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
 
 ## Models, effort and limits
@@ -129,6 +131,8 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Pinned model versions | `MODEL_IDS` | Done |
 | Fresh context per task | one `claude -p` process per agent run | Done |
 | Retries and stuck detection | 3 attempts; a retry without changes stops early | Done |
+| Flaky tests | the gate runs up to 3 failed tests once more and reports the ones that pass to the inbox | Done |
+| Blocked by a cause outside the task | `run.py --resume ID` keeps the changes, also when the usage limit is hit | Done |
 | Timeout | 45 minutes per agent run | Done |
 | Turn and spend caps per agent | `--max-turns`, `--max-budget-usd` | Done |
 | Usage limit of the plan | an `is_error` answer with `hit your` + `limit`, or `api_error_status` 429: the attempt is undone, the task is `todo` again, the message with the reset time is printed, exit code 2; no failure file, no retry | Done |

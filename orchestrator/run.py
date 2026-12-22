@@ -1,6 +1,6 @@
 """Run backlog tasks with agents, one at a time. Design: docs/agent-workflow.md.
 
-Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID] [--max-tasks N] [--max-cost USD]
+Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID | --resume ID] [--max-tasks N] [--max-cost USD]
 """
 
 import argparse
@@ -34,6 +34,8 @@ PROPOSAL = "backlog/proposal/"
 INDEX = f"backlog/{backlog.INDEX_NAME}"
 INBOX = f"backlog/{backlog.INBOX_NAME}"
 METRICS = "backlog/metrics.jsonl"
+
+REPORT_HEADING = "## Last answer of the implementer"
 
 LIMIT_EXIT_CODE = 2
 
@@ -133,19 +135,26 @@ def _path_violations(
     """Return changed files outside `Allowed paths`; undo changes to the index, the inbox and the metrics.
 
     These are compared with the given content, not with HEAD, so what the orchestrator wrote does not count.
+    Neither does the failure file, which a resumed task removes.
     """
     expected = {INDEX: index, INBOX: inbox, METRICS: metrics}
     targets = {str(proposal.relative_to(root)): target for target, proposal in _proposals(root).items()}
     violations = [
         path
         for path in changed_files(root)
-        if path not in expected and not backlog.is_allowed(targets.get(path, path), task.allowed_paths)
+        if path not in expected
+        and path != _failure_name(task.id)
+        and not backlog.is_allowed(targets.get(path, path), task.allowed_paths)
     ]
     for name, content in expected.items():
         if _read(root / name) != content and not backlog.is_allowed(name, task.allowed_paths):
             _restore(root / name, content)
             violations.append(f"{name} (already restored)")
     return violations
+
+
+def _failure_name(task_id: str) -> str:
+    return f"backlog/{task_id}.failure.md"
 
 
 def _inbox_entries(root: Path) -> list[str]:
@@ -230,8 +239,19 @@ def _implement(
     return None, result.output
 
 
+def _collect_flaky(findings: list[dict[str, str]], result: GateResult) -> None:
+    for test in result.flaky:
+        text = f"Flaky test: {test} failed in the gate and passed when it ran again. Make it deterministic."
+        _collect(findings, "orchestrator", [{"type": "defect", "text": text, "path": ""}])
+
+
 def _check(
-    task: Task, run_gate: Gate, baseline: tuple[bytes, bytes | None, bytes | None], root: Path, attempt: int
+    task: Task,
+    run_gate: Gate,
+    baseline: tuple[bytes, bytes | None, bytes | None],
+    root: Path,
+    attempt: int,
+    findings: list[dict[str, str]],
 ) -> Failure | None:
     """Check the allowed paths, the inbox of a triage task and then the gate."""
     if violations := _path_violations(task, root, *baseline):
@@ -241,6 +261,7 @@ def _check(
         header = f"{INBOX} still has {len(entries)} entries; turn each into a change task or discard it with a reason:"
         return Failure("inbox", _limit([header, *entries]), attempt)
     result = run_gate()
+    _collect_flaky(findings, result)
     return None if result.passed else Failure(f"gate: {result.step}", result.output, attempt)
 
 
@@ -252,9 +273,12 @@ def complete(
     root: Path,
     findings: list[dict[str, str]],
     records: list[dict],
+    resumed: str | None = None,
 ) -> Failure | None:
     """Repeat implementer, gate and review until all pass; return the last failure when they do not.
 
+    With `resumed`, the last answer of the implementer of a blocked task, the first attempt runs no implementer:
+    it checks and reviews the changes that are already in the working tree.
     A retry that changes nothing ends the loop: another one would fail in the same way.
     What the agents report in any attempt is added to `findings`, and their usage to `records`.
     Raises `UsageLimitReached` when an agent hits the usage limit of the plan.
@@ -263,32 +287,38 @@ def complete(
     head = _git(root, "rev-parse", "HEAD")
     feedback = None
     failure = None
-    report = ""
+    report = resumed or ""
     review_only = False
     runs = 0  # Of the implementer; a review-only attempt does not raise its effort.
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        check_only = resumed is not None and attempt == 1
         if review_only:
             model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
         else:
             model, effort = task.model, agents.implementer_effort(task, runs)
-        label = f"{agents.MODEL_IDS[model]}, effort {effort}"
+        label = "no implementer" if check_only else f"{agents.MODEL_IDS[model]}, effort {effort}"
         print(f"{task.id}: attempt {attempt} of {MAX_ATTEMPTS} ({label})", flush=True)
-        if not review_only:
+        if check_only:
+            if agents.FOLLOWUPS_BLOCK.search(report):
+                _collect(findings, "implementer", agents.parse_followups(report))
+            failure = _check(task, run_gate, baseline, root, attempt, findings)
+        elif not review_only:
             previous, before = failure, full_diff(root)
             runs += 1
             # The agent reads the effort from the task.
             current = dataclasses.replace(task, effort=effort)
             observe = _observe(task, "implementer", attempt, model, effort, records, findings)
-            problem, report = _implement(current, agent, feedback, head, root, attempt, observe)
+            problem, answer = _implement(current, agent, feedback, head, root, attempt, observe)
             if problem:
-                return problem
+                return problem if problem.report else problem._replace(report=report)
+            report = answer
             _collect(findings, "implementer", agents.parse_followups(report))
             stuck = previous is not None and full_diff(root) == before
             if stuck and previous.step == "review":
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
             # A gate failure can be flaky, so the gate runs again even without changes.
-            failure = _check(task, run_gate, baseline, root, attempt)
+            failure = _check(task, run_gate, baseline, root, attempt, findings)
             if failure and stuck:
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return failure._replace(report=report)
@@ -343,11 +373,11 @@ def _commit(task: Task, root: Path) -> Failure | None:
 
 def _block(task: Task, failure: Failure, root: Path) -> None:
     """Record the failure for the owner; the changes stay in the working tree."""
-    report = root / "backlog" / f"{task.id}.failure.md"
+    report = root / _failure_name(task.id)
     text = f"# {task.id} failed\n\n- Step: {failure.step}\n- Attempts: {failure.attempts}\n"
     text += f"\n~~~\n{failure.output}\n~~~\n"
     if failure.report:
-        text += f"\n## Last answer of the implementer\n\n{failure.report}\n"
+        text += f"\n{REPORT_HEADING}\n\n{failure.report}\n"
     report.write_text(text, encoding="utf-8")
     backlog.set_status(task.id, "blocked", root / "backlog")
     print(f"{task.id}: blocked at {failure.step}, see {report.relative_to(root)}")
@@ -375,14 +405,24 @@ def _pause(task: Task, root: Path) -> None:
     backlog.set_status(task.id, "todo", root / "backlog")
 
 
-def _run_task(task: Task, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, totals: Totals) -> bool:
+def _run_task(
+    task: Task,
+    agent: Agent,
+    reviewer: Agent,
+    run_gate: Gate,
+    root: Path,
+    totals: Totals,
+    resumed: str | None = None,
+) -> bool:
     backlog.set_status(task.id, "doing", root / "backlog")
     findings: list[dict[str, str]] = []
     records: list[dict] = []
     try:
-        failure = complete(task, agent, reviewer, run_gate, root, findings, records)
+        failure = complete(task, agent, reviewer, run_gate, root, findings, records, resumed)
     except UsageLimitReached:
-        _pause(task, root)
+        # A resumed task keeps its changes: they are the work of an earlier run.
+        if resumed is None:
+            _pause(task, root)
         raise
     finally:
         totals.add(records)
@@ -412,13 +452,50 @@ def _confirm(question: str) -> bool:
         return False
 
 
+def _load_with_status(task_id: str, status: str, problem: str, root: Path) -> Task:
+    """Load a task the owner named; `problem` completes the message when it has another status."""
+    directory = root / "backlog"
+    entry = next((entry for entry in backlog.load_index(directory) if entry["id"] == task_id), None)
+    if entry is None or entry["status"] != status:
+        raise OrchestratorError(f"{task_id} {problem}")
+    return backlog.load_task(directory / entry["file"])
+
+
+def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> int:
+    """Check, review and commit the changes a blocked task left in the working tree, after the owner fixed the cause.
+
+    The implementer runs only when the gate or the reviewer still finds a problem.
+    """
+    if problems := backlog.validate(root / "backlog"):
+        raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
+    task = _load_with_status(task_id, "blocked", "is not blocked", root)
+    # Checked here, because the implementer must not undo changes of the owner.
+    index = (root / INDEX).read_bytes()
+    if violations := _path_violations(task, root, index, _read(root / INBOX), _read(root / METRICS)):
+        raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
+    failure_file = root / _failure_name(task_id)
+    content = _read(failure_file)
+    report = (content or b"").decode(errors="replace").partition(f"\n{REPORT_HEADING}\n")[2].strip()
+    failure_file.unlink(missing_ok=True)
+    totals = Totals()
+    try:
+        succeeded = _run_task(task, agent, reviewer, run_gate, root, totals, report)
+    except BaseException as error:
+        _restore(failure_file, content)
+        backlog.set_status(task_id, "blocked", root / "backlog")
+        if not isinstance(error, UsageLimitReached):
+            raise
+        print(f"{task_id}: plan usage limit reached, the changes are kept and the task is still blocked")
+        print(f"{error}\n{totals.line()}")
+        return LIMIT_EXIT_CODE
+    print(totals.line())
+    return 0 if succeeded else 1
+
+
 def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], bool]) -> int:
     """Show the proposed `.claude/` changes; when the owner accepts, apply them, run the gate and commit."""
     directory = root / "backlog"
-    entry = next((entry for entry in backlog.load_index(directory) if entry["id"] == task_id), None)
-    if entry is None or entry["status"] != "approval":
-        raise OrchestratorError(f"{task_id} does not need approval")
-    task = backlog.load_task(directory / entry["file"])
+    task = _load_with_status(task_id, "approval", "does not need approval", root)
     print(full_diff(root, PROTECTED), flush=True)
     print("All changed files:", *changed_files(root), sep="\n  ", flush=True)
     if not confirm(f"Apply these changes and commit {task_id}? [y/N] "):
@@ -435,8 +512,13 @@ def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], b
     result = run_gate()
     if not result.passed:
         raise OrchestratorError(f"gate: {result.step}; fix it and approve again\n{result.output}")
+    findings: list[dict[str, str]] = []
+    _collect_flaky(findings, result)
+    inbox = _read(root / INBOX)
+    _store(task, findings, root)
     shutil.rmtree(root / PROPOSAL, ignore_errors=True)
     if failure := _commit(task, root):
+        _restore(root / INBOX, inbox)
         backlog.set_status(task_id, "approval", directory)
         raise OrchestratorError(f"{failure.output}; fix it and approve again")
     return 0
@@ -506,6 +588,9 @@ def main(
     modes.add_argument("--dry-run", action="store_true", help="print the next task and its prompt, call no agent")
     modes.add_argument("--once", action="store_true", help="stop after one task")
     modes.add_argument("--approve", metavar="ID", help="review and apply the `.claude/` changes a task proposes")
+    modes.add_argument(
+        "--resume", metavar="ID", help="check, review and commit the changes a blocked task left in the working tree"
+    )
     parser.add_argument("--max-tasks", type=int, metavar="N", help="stop after N committed tasks")
     parser.add_argument(
         "--max-cost", type=float, metavar="USD", help="start no new task once the estimated spend reached USD"
@@ -514,6 +599,8 @@ def main(
     try:
         if options.approve:
             return approve(options.approve, run_gate, root, confirm)
+        if options.resume:
+            return resume(options.resume, agent, reviewer, run_gate, root)
         return run(
             agent, reviewer, run_gate, root, options.dry_run, options.once, options.max_tasks, options.max_cost
         )

@@ -30,7 +30,7 @@ SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors
 - Single test: `dotnet test tests/<Project> --filter "FullyQualifiedName~<Name>"`
 - Format check: `dotnet format Platform.slnx --verify-no-changes`
 - Dev stack (needs `deploy/.env`, see `README.md`): `docker compose -f deploy/docker-compose.yml up -d`
-- Orchestrator: `python3 orchestrator/run.py` (`--dry-run` prints the next task, `--once` runs one task)
+- Orchestrator: `python3 orchestrator/run.py` (`--dry-run` prints the next task, `--once` runs one task, `--resume ID` retries a blocked task with its changes)
 
 ## Golden rules
 1. Read only what your task lists in `Context`; touch only `Allowed paths`.

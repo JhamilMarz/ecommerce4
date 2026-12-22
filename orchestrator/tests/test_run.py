@@ -588,6 +588,86 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.statuses(), ["todo", "todo"])
         self.assert_only_index_differs()
 
+    def block(self, text=FOUND):
+        """Run a task until the gate blocks it; its changes stay in the working tree."""
+        code, _ = self.run_main([self.answer(text)] * 2, [RED] * 2)
+        self.assertEqual(code, 1)
+        self.assert_blocked("gate: tests", 2)
+        self.prompts.clear()
+
+    def resume(self, *arguments, **options):
+        return self.run_main(*arguments, **options, arguments=["--resume", "X-1"])
+
+    def test_should_commit_existing_changes_without_implementer_when_resumed(self):
+        self.block()
+        code, output = self.resume(gates=[GREEN], reviews=[NOTED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.prompts, [])
+        self.assertIn("X-1: attempt 1 of 3 (no implementer)", output)
+        self.assertIn("+++ b/src/new.txt", self.review_prompts[0])
+        self.assertNotIn("failure.md", self.review_prompts[0])
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertEqual(self.git("show", "HEAD:src/new.txt"), "new")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertFalse((self.root / "backlog/X-1.failure.md").exists())
+        self.assertEqual(self.inbox("HEAD"), [self.finding(), self.finding("reviewer", "review-note", "stale comment", "")])
+
+    def test_should_call_implementer_when_resumed_changes_are_rejected(self):
+        self.block()
+        code, _ = self.resume([self.edit(text="fixed")], [GREEN] * 2, [REJECTED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("Step: review\n\n~~~\n- src/new.txt: wrong text", self.prompts[0])
+        self.assertEqual(self.git("show", "HEAD:src/new.txt"), "fixed")
+
+    def test_should_block_again_and_keep_answer_when_resumed_task_fails(self):
+        self.block()
+        code, _ = self.resume([lambda: AgentResult(False, "exit code 1")], [RED])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertIn("- Step: agent\n", self.report())
+        self.assertIn(f"## Last answer of the implementer\n\n{FOUND}\n", self.report())
+        self.assertTrue((self.root / "src/new.txt").exists())
+
+    def test_should_keep_changes_when_resumed_task_hits_usage_limit(self):
+        self.block()
+        report = self.report()
+        limit = AgentResult(False, "You've hit your limit · resets 3pm", None, (), True)
+        code, output = self.resume(gates=[GREEN], reviews=[limit])
+        self.assertEqual(code, 2)
+        self.assertIn("resets 3pm", output)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertEqual(self.report(), report)
+        self.assertTrue((self.root / "src/new.txt").exists())
+
+    def test_should_refuse_to_resume_when_other_files_changed(self):
+        self.block()
+        self.write("other.txt", "work of the owner")
+        code, output = self.resume()
+        self.assertEqual(code, 1)
+        self.assertIn("outside `Allowed paths`:\nother.txt", output)
+        self.assertEqual((self.root / "other.txt").read_text(), "work of the owner")
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertIn("gate: tests", self.report())
+
+    def test_should_refuse_to_resume_when_task_is_not_blocked(self):
+        code, output = self.resume()
+        self.assertEqual(code, 1)
+        self.assertIn("X-1 is not blocked", output)
+
+    def test_should_store_flaky_tests_when_gate_passes(self):
+        gate_result = GateResult(True, None, "", ("T.Should_Work",))
+        code, _ = self.run_main([self.edit()], [gate_result], [APPROVED])
+        self.assertEqual(code, 0)
+        text = "Flaky test: T.Should_Work failed in the gate and passed when it ran again. Make it deterministic."
+        self.assertEqual(self.inbox("HEAD"), [self.finding("orchestrator", "defect", text, "")])
+
+    def test_should_store_flaky_tests_when_owner_approves(self):
+        self.propose()
+        gate_result = GateResult(True, None, "", ("T.Should_Work",))
+        code, _ = self.run_main(gates=[gate_result], arguments=["--approve", "X-1"], confirm=lambda _: True)
+        self.assertEqual(code, 0)
+        self.assertIn("Flaky test: T.Should_Work", self.inbox("HEAD")[0]["text"])
+
     def test_should_stop_after_max_tasks_and_print_totals(self):
         actions = [self.metered("src/a.txt", turns=3), self.metered("src/b.txt")]
         code, output = self.run_main(actions, [GREEN] * 2, [APPROVED] * 2, ["--max-tasks", "1"])
