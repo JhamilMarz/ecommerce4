@@ -70,7 +70,7 @@
     {"id": "C-019", "file": "changes/C-019-slow-request-ids.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-020", "file": "changes/C-020-tenant-input-validation.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-021", "file": "changes/C-021-tenant-status-concurrency.md", "status": "done", "depends_on": ["E04-T013"]},
-    {"id": "C-022", "file": "changes/C-022-outdated-pins.md", "status": "todo", "depends_on": ["E04-T013"]},
+    {"id": "C-022", "file": "changes/C-022-outdated-pins.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-023", "file": "changes/C-023-building-block-test-gaps.md", "status": "todo", "depends_on": ["E04-T013"]},
     {"id": "C-024", "file": "changes/C-024-markdown-fence-check.md", "status": "todo", "depends_on": ["E04-T013"]}
   ]
