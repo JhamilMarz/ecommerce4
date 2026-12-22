@@ -28,10 +28,12 @@ Rules: [conventions.md](../../../docs/conventions.md) ("Persistence", "Naming") 
    - no reference to the schema of another module
 5. Only for a **module schema**: every object is in the module's schema, and tenant-owned tables have `tenant_id`.
 6. Only for a **tenant schema**:
-   - No schema name anywhere, also not in raw SQL: `search_path` selects the tenant.
+   - No schema name anywhere, also not in raw SQL: `search_path` selects the tenant. This includes `__EFMigrationsHistory`: the tenant DbContext sets no `MigrationsHistoryTable` schema, so the history table lands in the tenant schema too.
+   - The applied version is recorded by `ITenantSchemaMigrator` in `public.tenant_schema_versions`, not by the migration. Do not write that table from a migration.
    - It must be idempotent: the runner can repeat it after a partial failure.
    - It must be expand/contract compatible, because versions N and N+1 run at the same time. Add first (nullable or with a default); remove in a later release, when no running version uses the old shape.
    - Do not loop over tenants in the migration. The background runner applies it to each schema.
+   - Rules of the tenant DbContext (unqualified tables, connection handling, pooling): [Platform.MultiTenancy CLAUDE.md](../../../src/BuildingBlocks/Platform.MultiTenancy/CLAUDE.md).
 7. If the migration is wrong and is not on `main` yet, remove it with `dotnet ef migrations remove` (same options) and generate it again.
 8. Test it against PostgreSQL through the module's integration tests, then run:
    ```
