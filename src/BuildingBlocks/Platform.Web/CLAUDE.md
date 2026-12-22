@@ -21,8 +21,7 @@ app.MapModules();
 - Exceptions: `UsePlatformWeb` handles every one (500 + error log). An `IExceptionHandler` of the host never runs.
 - Internal extension point `IRequestIdentitySource` (visible to `Platform.Auth`): `RequestIdentityMiddleware` puts `TenantId`/`UserId` in the log scope; without a source, none.
 - `IErrorLog.Record(new UnexpectedError(code, exception) { TenantId = ... })`: queues an unexpected error; never blocks, never throws. Use it outside requests too.
-- `PlatformService`: `Name`, `BeginLogScope(logger)` for background work.
-- Options: `Platform:ErrorLog` (`ErrorLogOptions`), `Platform:RequestLogging` (`RequestLoggingOptions`), `Platform:ServiceName`.
+- `PlatformService`: `Name`, `BeginLogScope(logger)` for background work. Options: `Platform:ErrorLog`, `Platform:RequestLogging`, `Platform:ServiceName`.
 
 ```csharp
 // endpoint: expected failures are results, not exceptions
@@ -34,7 +33,8 @@ Automatic in the Mediator pipeline (registered by `AddPlatformWeb`, nothing to a
 
 ## Not here
 - Module error codes (module `Domain/`), database access (`Platform.Persistence`), authentication (`Platform.Auth`), permission manifests ([ADR-0011](../../../docs/adr/0011-module-manifest.md), later epic).
-- Personal data in logs: no message content; logs carry routes, not paths. The error log keeps paths (access-controlled, see docs/errors.md).
+- Personal data in logs: no message content; routes, not paths; exception logs carry type + stack, never the message (don't pass the exception to `ILogger`). The error log keeps paths and the full exception (access-controlled, see docs/errors.md).
+- `RequestContextMiddleware` stays first in `UsePlatformWeb`: W3C activity + `Service` log scope for all later logs.
 
 ## Test
 `dotnet test tests/Platform.Web.Tests` (needs Docker).

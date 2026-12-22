@@ -6,17 +6,15 @@ using Microsoft.Extensions.Options;
 
 namespace Platform.Web.Logging;
 
-/// <summary>Opens the request log scope and reports slow requests. Nothing is logged for the rest.</summary>
+/// <summary>Reports slow requests. Nothing is logged for the rest.</summary>
 internal sealed partial class RequestLoggingMiddleware(
     RequestDelegate next,
-    PlatformService service,
     TimeProvider time,
     IOptions<RequestLoggingOptions> options,
     ILogger<RequestLoggingMiddleware> logger)
 {
     public async Task InvokeAsync(HttpContext context)
     {
-        using var scope = service.BeginLogScope(logger);
         var started = time.GetTimestamp();
         try
         {

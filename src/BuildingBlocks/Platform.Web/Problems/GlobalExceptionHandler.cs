@@ -40,7 +40,8 @@ internal sealed partial class GlobalExceptionHandler(
             var endpoint = httpContext.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
             LogUnhandled(
                 logger,
-                exception,
+                exception.GetType().FullName,
+                exception.StackTrace,
                 httpContext.Request.Method,
                 (endpoint as RouteEndpoint)?.RoutePattern.RawText,
                 traceId);
@@ -62,10 +63,14 @@ internal sealed partial class GlobalExceptionHandler(
         return true;
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled exception on {Method} {Route}, trace {TraceId}")]
+    // Type and stack only: exception messages can carry personal data, so the exception itself is not passed.
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Unhandled {ExceptionType} on {Method} {Route}, trace {TraceId}, stack {StackTrace}")]
     private static partial void LogUnhandled(
         ILogger logger,
-        Exception exception,
+        string? exceptionType,
+        string? stackTrace,
         string method,
         string? route,
         object? traceId);

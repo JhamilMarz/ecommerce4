@@ -58,6 +58,44 @@ public sealed partial class LoggingTests
         Assert.Equal("billing", ScopeValue(json, "Service"));
     }
 
+    [Fact]
+    public async Task Should_CarryServiceScope_When_FirstMiddlewareLogs()
+    {
+        using var logs = new JsonLoggerProvider();
+        await using var app = await StartAsync(logs, _ => { });
+        var logger = app.Services.GetRequiredService<ILogger<LoggingTests>>();
+        var middleware = new RequestContextMiddleware(
+            _ =>
+            {
+                LogMarker(logger);
+                return Task.CompletedTask;
+            },
+            app.Services.GetRequiredService<PlatformService>(),
+            app.Services.GetRequiredService<ILogger<RequestContextMiddleware>>());
+
+        await middleware.InvokeAsync(new DefaultHttpContext());
+
+        using var json = JsonDocument.Parse(Assert.Single(logs.Lines, l => l.Contains("marker", StringComparison.Ordinal)));
+        Assert.Equal(app.Environment.ApplicationName, ScopeValue(json, "Service"));
+    }
+
+    [Fact]
+    public async Task Should_LogTypeAndStackWithoutMessage_When_ExceptionIsUnhandled()
+    {
+        using var logs = new JsonLoggerProvider();
+        await using var app = await StartAsync(
+            logs,
+            endpoints => endpoints.MapGet("/boom", (Func<string>)(() => throw new InvalidOperationException("jane@example.com"))));
+
+        await GetAsync(app, "/boom");
+
+        var line = Assert.Single(logs.Lines, l => l.Contains("Unhandled", StringComparison.Ordinal));
+        Assert.DoesNotContain("jane@example.com", line, StringComparison.Ordinal);
+        Assert.Contains("System.InvalidOperationException", line, StringComparison.Ordinal);
+        Assert.Contains("LoggingTests", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Lines, l => l.Contains("jane@example.com", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false, 200)]
     [InlineData(true, 500)]

@@ -38,7 +38,10 @@ public sealed class ExceptionHandlingTests
         var error = Assert.Single(logs.Entries, e => e.Level >= LogLevel.Error);
         Assert.Equal(LogLevel.Error, error.Level);
         Assert.EndsWith("GlobalExceptionHandler", error.Category, StringComparison.Ordinal);
-        Assert.IsType<InvalidOperationException>(error.Exception);
+        Assert.Null(error.Exception);
+        Assert.DoesNotContain(Secret, error.Message, StringComparison.Ordinal);
+        Assert.Contains(typeof(InvalidOperationException).FullName!, error.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(ExceptionHandlingTests), error.Message, StringComparison.Ordinal);
         using var body = JsonDocument.Parse(text);
         Assert.Contains(body.RootElement.GetProperty("traceId").GetString()!, error.Message, StringComparison.Ordinal);
     }

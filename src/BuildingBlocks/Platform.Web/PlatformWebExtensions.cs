@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Mediator;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -19,8 +18,6 @@ namespace Platform.Web;
 /// </summary>
 public static class PlatformWebExtensions
 {
-    private const string RequestActivityName = "Platform.Web.Request";
-
     /// <summary>
     /// Registers the platform web services (logging, Problem Details, error log, <see cref="TimeProvider"/>,
     /// Mediator pipeline behaviors). The host itself calls the generated <c>AddMediator</c>, with scoped lifetime.
@@ -74,22 +71,10 @@ public static class PlatformWebExtensions
         var endpoints = app as IEndpointRouteBuilder
             ?? throw new ArgumentException("The health endpoints need an endpoint route builder.", nameof(app));
 
-        // Guarantees a W3C activity per request, so every response can carry a traceId.
-        app.Use(static async (context, next) =>
-        {
-            if (Activity.Current is not null)
-            {
-                await next(context).ConfigureAwait(false);
-                return;
-            }
+        // Must stay first: W3C activity (traceId) and Service log scope for everything after it.
+        app.UseMiddleware<RequestContextMiddleware>();
 
-            using var activity = new Activity(RequestActivityName);
-            activity.SetIdFormat(ActivityIdFormat.W3C);
-            activity.Start();
-            await next(context).ConfigureAwait(false);
-        });
-
-        // Outside the exception handler: its log gets the scope and the final status is known.
+        // Outside the exception handler: the final status is known.
         app.UseMiddleware<RequestLoggingMiddleware>();
 
         app.UseExceptionHandler();
