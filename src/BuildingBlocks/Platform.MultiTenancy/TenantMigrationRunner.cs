@@ -13,7 +13,8 @@ namespace Platform.MultiTenancy;
 /// One pass at startup: migrates, one tenant at a time, every tenant listed in <c>public.tenant_schema_versions</c>
 /// for the DbContext, through the shared provisioner (same locks and ready set as lazy provisioning). A failing
 /// tenant is logged and recorded; the rest still run. Option <c>Platform:MultiTenancy:MigrateOnStartup</c>
-/// (default true).
+/// (default true). Each tenant gets its own DI scope: <c>TenantSchemaMigrator</c> creates it with the tenant set, so
+/// the runner itself never opens a tenant scope.
 /// </summary>
 internal sealed partial class TenantMigrationRunner<TContext>(
     IServiceScopeFactory scopeFactory,

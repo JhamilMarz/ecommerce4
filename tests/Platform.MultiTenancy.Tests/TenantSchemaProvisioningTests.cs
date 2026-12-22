@@ -97,6 +97,31 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
         Assert.Empty(host.ErrorLog.Entries);
     }
 
+    [Fact]
+    public async Task CancelledWaiter_DoesNotBreakTheOtherWaiters()
+    {
+        var migrator = new GatedMigrator();
+        var provisioner = new TenantSchemaProvisioner<NotesDbContext>(migrator);
+        var tenant = new TenantInfo(TenantIdFor("acme"), "acme");
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+
+        var first = provisioner.EnsureAsync(tenant, cancelled.Token);
+        var second = provisioner.EnsureAsync(tenant, Cancellation);
+        await migrator.Entered.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+        // The shared run goes on, unaware of the cancelled request.
+        Assert.False(second.IsCompleted);
+        migrator.Release();
+        await second.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+        await provisioner.EnsureAsync(tenant, Cancellation);
+
+        Assert.Equal(1, migrator.Calls);
+        Assert.False(migrator.TokenCanBeCancelled);
+    }
+
     private static async Task<TestApp> StartAsync(string connectionString, TimeSpan? delay = null, bool failFirst = false)
     {
         var errorLog = new RecordingErrorLog();
@@ -184,6 +209,31 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
             client.Dispose();
             await host.StopAsync(CancellationToken.None);
             host.Dispose();
+        }
+    }
+
+    private sealed class GatedMigrator : ITenantSchemaMigrator
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public bool TokenCanBeCancelled { get; private set; }
+
+        public Task Entered => _entered.Task;
+
+        public void Release() => _gate.TrySetResult();
+
+        public async Task<bool> MigrateAsync<TContext>(TenantInfo tenant, CancellationToken cancellationToken = default)
+            where TContext : DbContext
+        {
+            Interlocked.Increment(ref _calls);
+            TokenCanBeCancelled = cancellationToken.CanBeCanceled;
+            _entered.TrySetResult();
+            await _gate.Task.ConfigureAwait(false);
+            return true;
         }
     }
 

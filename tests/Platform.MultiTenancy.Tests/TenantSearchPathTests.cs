@@ -109,6 +109,58 @@ public sealed class TenantSearchPathTests(PostgresFixture postgres)
         Assert.Equal(System.Data.ConnectionState.Closed, context.Database.GetDbConnection().State);
     }
 
+    [Fact]
+    public async Task OpenConnectionAsync_NoTenant_ThrowsAndStaysClosed()
+    {
+        var connectionString = await CreateTenantDatabaseAsync();
+        await using var services = BuildServices(connectionString);
+        await using var scope = services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ItemsDbContext>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Database.OpenConnectionAsync(Cancellation));
+
+        Assert.Equal(System.Data.ConnectionState.Closed, context.Database.GetDbConnection().State);
+    }
+
+    [Fact]
+    public async Task ConnectionOpenedAsync_SetSearchPathFails_Propagates()
+    {
+        var interceptor = new TenantSearchPathInterceptor(new FixedTenantContext(_tenantA));
+
+        // A connection that was never opened cannot run the command: the failure must not be swallowed.
+        await using var closed = new NpgsqlConnection("Host=localhost;Database=unused");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => interceptor.ConnectionOpenedAsync(closed, null!, Cancellation));
+    }
+
+    [Fact]
+    public async Task ConnectionOpenedAsync_NoTenant_Throws()
+    {
+        var interceptor = new TenantSearchPathInterceptor(new FixedTenantContext(null));
+        await using var closed = new NpgsqlConnection("Host=localhost;Database=unused");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => interceptor.ConnectionOpenedAsync(closed, null!, Cancellation));
+    }
+
+    [Fact]
+    public async Task PresetSearchPathInConnectionString_StillEndsInTenantSchema()
+    {
+        var connectionString = new NpgsqlConnectionStringBuilder(await CreateTenantDatabaseAsync())
+        {
+            SearchPath = "public",
+        }.ConnectionString;
+        await using var services = BuildServices(connectionString);
+        await using var scope = services.GetRequiredService<IServiceScopeFactory>().CreateTenantScope(_tenantA);
+        var context = scope.ServiceProvider.GetRequiredService<ItemsDbContext>();
+
+        var (_, schemas) = await SessionAsync(context);
+
+        Assert.Equal("t_tenant_a", schemas);
+        Assert.Equal(["a1", "a2"], await NamesAsync(context));
+    }
+
     [Theory]
     [InlineData("No Reset On Close=true")]
     [InlineData("Multiplexing=true")]
@@ -184,6 +236,13 @@ public sealed class TenantSearchPathTests(PostgresFixture postgres)
         await command.ExecuteNonQueryAsync(Cancellation);
         return connectionString;
     }
+}
+
+internal sealed class FixedTenantContext(TenantInfo? tenant) : ITenantContext
+{
+    public TenantInfo? Tenant { get; } = tenant;
+
+    public void SetTenant(TenantInfo tenant) => throw new NotSupportedException();
 }
 
 /// <summary>Product-like context: unqualified table, one model for every tenant.</summary>

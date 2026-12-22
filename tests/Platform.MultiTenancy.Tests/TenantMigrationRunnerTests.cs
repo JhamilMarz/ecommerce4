@@ -27,7 +27,7 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         var migrator = new WrappingMigrator(failingKey: null);
         using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null);
 
-        await WaitForAsync(() => migrator.Calls >= 3);
+        await RunnerDoneAsync(host);
 
         Assert.Equal(0, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
         Assert.Empty(errorLog.Entries);
@@ -47,8 +47,9 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         using var logs = new CapturingLoggerProvider();
         using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null, logs);
 
-        await WaitForAsync(() => migrator.Calls >= 3 && !errorLog.Entries.IsEmpty);
+        await RunnerDoneAsync(host);
 
+        Assert.Equal(3, migrator.Calls);
         Assert.Equal(1, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
         Assert.Equal(1, await CountAsync(connectionString, $"last_migration = '{OldVersion}' AND tenant_key = 'beta'"));
         var entry = Assert.Single(errorLog.Entries);
@@ -83,7 +84,7 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
 
         migrator.Release();
         await acme.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
-        await WaitForAsync(() => migrator.CallsOf("beta") >= 1);
+        await RunnerDoneAsync(host);
 
         Assert.Equal(0, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
         Assert.Equal(1, migrator.CallsOf("acme"));
@@ -107,8 +108,9 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         // Let the tenant in flight finish: the runner must not go on with the next ones.
         migrator.Release();
         await WaitForCountAsync(connectionString, $"last_migration = '{OldVersion}'", expected: 2);
-        await Task.Delay(300, Cancellation);
 
+        // StopAsync waited for the runner: it already ended, so no further tenant can start.
+        await RunnerDoneAsync(host);
         Assert.Equal(1, migrator.Calls);
         Assert.Equal(2, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
         Assert.Empty(errorLog.Entries);
@@ -121,10 +123,33 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         var migrator = new WrappingMigrator(failingKey: null);
         using var host = await StartAsync(connectionString, migrator, new RecordingErrorLog(), migrateOnStartup: "false");
 
-        await Task.Delay(500, Cancellation);
+        // The runner returns at once when disabled: its end is the signal that nothing will run.
+        await RunnerDoneAsync(host);
 
         Assert.Equal(0, migrator.Calls);
         Assert.Equal(3, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+    }
+
+    [Fact]
+    public async Task ListingTenantsFails_HostKeepsRunningAndFailureIsRecorded()
+    {
+        var seeded = await postgres.CreateDatabaseAsync(Cancellation);
+        var connectionString = new NpgsqlConnectionStringBuilder(seeded) { Database = "missing_database_c014" }.ConnectionString;
+        var errorLog = new RecordingErrorLog();
+        var migrator = new WrappingMigrator(failingKey: null);
+        using var logs = new CapturingLoggerProvider();
+        using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null, logs);
+
+        await RunnerDoneAsync(host);
+
+        var runner = host.Services.GetServices<IHostedService>().OfType<TenantMigrationRunner<NotesDbContext>>().Single();
+        Assert.Equal(TaskStatus.RanToCompletion, runner.ExecuteTask!.Status);
+        var entry = Assert.Single(errorLog.Entries);
+        Assert.Equal("GENERAL.UNEXPECTED", entry.Code);
+        Assert.Null(entry.TenantId);
+        Assert.Equal(0, migrator.Calls);
+        var logged = Assert.Single(logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains(nameof(TenantMigrationRunner<NotesDbContext>), logged.Category, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -205,18 +230,13 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         return await builder.StartAsync(Cancellation);
     }
 
-    private static async Task WaitForAsync(Func<bool> condition)
-    {
-        var deadline = TimeProvider.System.GetUtcNow().AddSeconds(30);
-        while (!condition())
-        {
-            Assert.True(TimeProvider.System.GetUtcNow() < deadline, "Timed out waiting for the startup runner.");
-            await Task.Delay(50, Cancellation);
-        }
-
-        // Let the last tenant finish writing before asserting on the table.
-        await Task.Delay(200, Cancellation);
-    }
+    /// <summary>Completes when the single pass of the startup runner ends (also when it is disabled or fails).</summary>
+    private static Task RunnerDoneAsync(IHost host) =>
+        host.Services.GetServices<IHostedService>()
+            .OfType<TenantMigrationRunner<NotesDbContext>>()
+            .Single()
+            .ExecuteTask!
+            .WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
 
     private static async Task WaitForCountAsync(string connectionString, string where, int expected)
     {
