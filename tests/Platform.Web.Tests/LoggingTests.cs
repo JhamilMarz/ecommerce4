@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -65,16 +67,15 @@ public sealed partial class LoggingTests
         using var logs = new JsonLoggerProvider();
         await using var app = await StartAsync(logs, _ => { });
         var logger = app.Services.GetRequiredService<ILogger<LoggingTests>>();
-        var middleware = new RequestContextMiddleware(
-            _ =>
-            {
-                LogMarker(logger);
-                return Task.CompletedTask;
-            },
-            app.Services.GetRequiredService<PlatformService>(),
-            app.Services.GetRequiredService<ILogger<RequestContextMiddleware>>());
+        var pipeline = new RecordingApplicationBuilder(app.Services);
+        pipeline.UsePlatformWeb();
+        var first = pipeline.Middleware[0](_ =>
+        {
+            LogMarker(logger);
+            return Task.CompletedTask;
+        });
 
-        await middleware.InvokeAsync(new DefaultHttpContext());
+        await first(new DefaultHttpContext { RequestServices = app.Services });
 
         using var json = JsonDocument.Parse(Assert.Single(logs.Lines, l => l.Contains("marker", StringComparison.Ordinal)));
         Assert.Equal(app.Environment.ApplicationName, ScopeValue(json, "Service"));
@@ -126,6 +127,37 @@ public sealed partial class LoggingTests
         Assert.Equal(1500, state.GetProperty("ElapsedMilliseconds").GetInt64());
         Assert.Matches("^[0-9a-f]{32}$", ScopeValue(json, "TraceId"));
         Assert.NotEmpty(ScopeValue(json, "Service"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_WarnWithIdentityOfUser_When_RequestIsSlow(bool authenticated)
+    {
+        using var logs = new JsonLoggerProvider();
+        var time = new ManualTimeProvider();
+        var identity = authenticated ? new RequestIdentity(Guid.NewGuid(), Guid.NewGuid()) : default;
+        await using var app = await StartAsync(
+            logs,
+            endpoints => endpoints.MapGet("/work", () => time.Advance(TimeSpan.FromMilliseconds(1500))),
+            builder => builder.Services
+                .AddSingleton<IRequestIdentitySource>(new FixedIdentitySource(identity))
+                .AddSingleton<TimeProvider>(time));
+
+        await GetAsync(app, "/work");
+
+        var line = Assert.Single(logs.Lines, l => l.Contains("Slow request", StringComparison.Ordinal));
+        if (authenticated)
+        {
+            using var json = JsonDocument.Parse(line);
+            Assert.Equal(identity.TenantId.ToString(), ScopeValue(json, "TenantId"));
+            Assert.Equal(identity.UserId.ToString(), ScopeValue(json, "UserId"));
+        }
+        else
+        {
+            Assert.DoesNotContain("TenantId", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("UserId", line, StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -219,6 +251,45 @@ public sealed partial class LoggingTests
             .Where(scope => scope.ValueKind == JsonValueKind.Object && scope.TryGetProperty(key, out _))
             .Select(scope => scope.GetProperty(key).GetString()!)
             .First();
+
+    private sealed class FixedIdentitySource(RequestIdentity identity) : IRequestIdentitySource
+    {
+        public RequestIdentity Get(HttpContext context) => identity;
+    }
+
+    /// <summary>Keeps the middleware in the order it was added, to run one of them alone.</summary>
+    private sealed class RecordingApplicationBuilder(IServiceProvider services) : IApplicationBuilder, IEndpointRouteBuilder
+    {
+        private readonly ApplicationBuilder _inner = new(services);
+
+        public List<Func<RequestDelegate, RequestDelegate>> Middleware { get; } = [];
+
+        public IServiceProvider ApplicationServices
+        {
+            get => _inner.ApplicationServices;
+            set => _inner.ApplicationServices = value;
+        }
+
+        public IFeatureCollection ServerFeatures => _inner.ServerFeatures;
+
+        public IDictionary<string, object?> Properties => _inner.Properties;
+
+        public IServiceProvider ServiceProvider => ApplicationServices;
+
+        public ICollection<EndpointDataSource> DataSources { get; } = [];
+
+        public IApplicationBuilder Use(Func<RequestDelegate, RequestDelegate> middleware)
+        {
+            Middleware.Add(middleware);
+            return this;
+        }
+
+        public IApplicationBuilder New() => _inner.New();
+
+        public IApplicationBuilder CreateApplicationBuilder() => New();
+
+        public RequestDelegate Build() => throw new NotSupportedException();
+    }
 
     /// <summary>Renders each entry with the formatter the console uses, without redirecting the console.</summary>
     private sealed class JsonLoggerProvider : ILoggerProvider, ISupportExternalScope

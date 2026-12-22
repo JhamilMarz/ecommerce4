@@ -28,6 +28,9 @@ internal sealed partial class RequestLoggingMiddleware(
                 // The exception handler clears the endpoint, so fall back to the one it recorded.
                 var endpoint = context.GetEndpoint() ?? context.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
 
+                // This middleware runs outside authentication, so the identity scope is already closed.
+                using var identity = logger.BeginRequestIdentityScope(context);
+
                 // The route pattern, never the path or query string: they can carry personal data.
                 LogSlowRequest(
                     logger,
