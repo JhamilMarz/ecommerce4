@@ -6,8 +6,10 @@ using Platform.Keycloak;
 using Platform.Modules.Tenants.Features.ActivateTenant;
 using Platform.Modules.Tenants.Features.CreateTenant;
 using Platform.Modules.Tenants.Features.GetTenant;
+using Platform.Modules.Tenants.Features.GetTenantSettings;
 using Platform.Modules.Tenants.Features.ListTenants;
 using Platform.Modules.Tenants.Features.SuspendTenant;
+using Platform.Modules.Tenants.Features.UpdateTenantSettings;
 using Platform.Modules.Tenants.Organizations;
 using Platform.Modules.Tenants.Persistence;
 using Platform.Persistence;
@@ -33,6 +35,7 @@ public sealed class TenantsModule : IModule
         // One line per validator; without it the pipeline skips the validation. Mediator registers the handlers.
         services.AddScoped<IValidator<CreateTenantCommand>, CreateTenantValidator>();
         services.AddScoped<IValidator<ListTenantsQuery>, ListTenantsValidator>();
+        services.AddScoped<IValidator<UpdateTenantSettingsCommand>, UpdateTenantSettingsValidator>();
     }
 
     /// <inheritdoc />
@@ -43,5 +46,7 @@ public sealed class TenantsModule : IModule
         endpoints.MapListTenants();
         endpoints.MapSuspendTenant();
         endpoints.MapActivateTenant();
+        endpoints.MapGetTenantSettings();
+        endpoints.MapUpdateTenantSettings();
     }
 }

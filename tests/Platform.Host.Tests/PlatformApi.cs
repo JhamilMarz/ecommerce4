@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 using Npgsql;
+using Platform.Auth;
 using Platform.Testing;
 
 namespace Platform.Host.Tests;
@@ -15,6 +16,12 @@ namespace Platform.Host.Tests;
 /// </summary>
 public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
 {
+    /// <summary>Role with <c>tenants.settings.read</c> in every tenant.</summary>
+    public static readonly Guid SettingsReaderRole = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
+    /// <summary>Role with <c>tenants.settings.update</c> in every tenant.</summary>
+    public static readonly Guid SettingsEditorRole = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
     private readonly HostFactory _factory = new();
     private WebApplicationFactory<Program>? _host;
     private NpgsqlDataSource? _database;
@@ -31,9 +38,14 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
         _host = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("ConnectionStrings:Platform", connectionString);
-            builder.ConfigureTestServices(services => services.ConfigureAll<HttpClientFactoryOptions>(
-                options => options.HttpMessageHandlerBuilderActions.Add(
-                    handlers => handlers.PrimaryHandler = Keycloak)));
+            builder.ConfigureTestServices(services =>
+            {
+                // The host has no permission source until E06.
+                services.AddSingleton<IPermissionSource, FakePermissions>();
+                services.ConfigureAll<HttpClientFactoryOptions>(
+                    options => options.HttpMessageHandlerBuilderActions.Add(
+                        handlers => handlers.PrimaryHandler = Keycloak));
+            });
         });
 
         await WaitUntilReadyAsync();
@@ -63,6 +75,9 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
     public HttpClient CreateTenantUserClient() =>
         CreateClient(_factory.Issuer.CreateTenantUserToken(Guid.NewGuid(), "acme", Guid.NewGuid()));
 
+    public HttpClient CreateTenantUserClient(Guid tenantId, params Guid[] roleIds) =>
+        CreateClient(_factory.Issuer.CreateTenantUserToken(Guid.NewGuid(), "acme", tenantId, roleIds));
+
     private HttpClient CreateClient(string token)
     {
         var client = _host!.CreateClient();
@@ -88,5 +103,18 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
             Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "The host did not become ready.");
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
+    }
+
+    private sealed class FakePermissions : IPermissionSource
+    {
+        public Task<IReadOnlyDictionary<Guid, IReadOnlySet<string>>> GetRolePermissionsAsync(
+            Guid tenantId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, IReadOnlySet<string>>>(
+                new Dictionary<Guid, IReadOnlySet<string>>
+                {
+                    [SettingsReaderRole] = new HashSet<string> { "tenants.settings.read" },
+                    [SettingsEditorRole] = new HashSet<string> { "tenants.settings.update" },
+                });
     }
 }

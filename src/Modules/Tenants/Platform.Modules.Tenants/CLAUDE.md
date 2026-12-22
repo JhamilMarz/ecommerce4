@@ -8,6 +8,7 @@ Tenant lifecycle (create, suspend) and settings (locale, time zone, local and re
 - Tenant id = Keycloak organization id, never generated here. The key never changes.
 - Contracts and events published or consumed: none yet.
 - Error codes (`Domain/TenantsErrors.cs`): `TENANT.KEY_TAKEN` (409), `TENANT.NOT_FOUND` (404).
+- Permissions (`Domain/TenantsPermissions.cs`): `tenants.settings.read`, `tenants.settings.update` (`GET`/`PUT /api/tenants/current/settings`; tenant only from `ICurrentUser`).
 
 ## Domain
 `Domain/Tenant`: change it only through `Create`, `Suspend`, `Activate`, `ChangeSettings`. Broken rules throw `ArgumentException`; validators check input before with the same rules (`Tenant.IsValidTimeZone`, ...).

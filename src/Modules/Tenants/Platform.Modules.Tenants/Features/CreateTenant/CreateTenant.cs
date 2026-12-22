@@ -41,17 +41,11 @@ internal sealed class CreateTenantValidator : AbstractValidator<CreateTenantComm
         RuleFor(command => command.Name)
             .NotEmpty()
             .MaximumLength(Tenant.NameMaxLength);
-        RuleFor(command => command.Locale)
-            .NotEmpty()
-            .Must(Tenant.IsSupportedLocale).WithErrorCode(ValidationErrorCodes.Invalid);
-        RuleFor(command => command.TimeZone)
-            .NotEmpty()
-            .Must(Tenant.IsValidTimeZone).WithErrorCode(ValidationErrorCodes.Invalid);
-        RuleFor(command => command.LocalCurrency)
-            .NotEmpty()
-            .Must(Tenant.IsValidCurrency).WithErrorCode(ValidationErrorCodes.InvalidFormat);
+        RuleFor(command => command.Locale).RequiredLocale();
+        RuleFor(command => command.TimeZone).RequiredTimeZone();
+        RuleFor(command => command.LocalCurrency).RequiredCurrency();
         RuleFor(command => command.ReferenceCurrency)
-            .Must(Tenant.IsValidCurrency).WithErrorCode(ValidationErrorCodes.InvalidFormat)
+            .CurrencyFormat()
             .When(command => command.ReferenceCurrency is not null);
     }
 }
