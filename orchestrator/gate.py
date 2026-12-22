@@ -19,6 +19,10 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 SOLUTION = "Platform.slnx"
 RESULTS_DIRECTORY = "TestResults"
 
+# Reused MSBuild nodes outlive the command and pile up across runs; Directory.Build.rsp
+# covers builds, this also covers tools that start MSBuild without the response file.
+DOTNET_ENVIRONMENT = {"MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+
 MAX_LINES = 60
 MAX_LINES_PER_TEST = 15
 FALLBACK_LINES = 20
@@ -35,7 +39,7 @@ class GateResult(NamedTuple):
 
 def run_command(command: list[str], directory: Path) -> tuple[int, str]:
     # The trimming below depends on English output.
-    environment = os.environ | {"DOTNET_CLI_UI_LANGUAGE": "en"}
+    environment = os.environ | DOTNET_ENVIRONMENT | {"DOTNET_CLI_UI_LANGUAGE": "en"}
     try:
         process = subprocess.run(
             command,
@@ -186,6 +190,20 @@ def run_gate(
             return GateResult(False, step, "\n".join(_limit(relative, MAX_OUTPUT_LINES)))
         on_passed(step)
     return GateResult(True, None, "")
+
+
+def stop_build_servers() -> None:
+    """Stop the compiler server and any MSBuild node still running; they only cost memory between runs."""
+    try:
+        subprocess.run(
+            ["dotnet", "build-server", "shutdown"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def main() -> int:

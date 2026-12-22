@@ -1,0 +1,6 @@
+# Applies to every dotnet build/test/publish run in this repository.
+# Reused MSBuild nodes outlive the command (one per CPU core, 150-270 MB each)
+# and pile up across agent sessions, so every build starts and stops its own.
+-nodeReuse:false
+# Caps the worker nodes of one build, and so its peak memory.
+-maxcpucount:4

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from backlog import EFFORTS, Task
+from gate import DOTNET_ENVIRONMENT
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 IMPLEMENTER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "implementer.md"
@@ -224,7 +225,14 @@ def _execute(command: list[str], prompt: str, directory: Path, timeout: float) -
         problem = None
         try:
             process = subprocess.Popen(
-                command, cwd=directory, stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT, start_new_session=True
+                command,
+                cwd=directory,
+                # Inherited by every dotnet command the agent runs.
+                env=os.environ | DOTNET_ENVIRONMENT,
+                stdin=stdin,
+                stdout=stdout,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
         except OSError as error:
             return f"Cannot run {command[0]}: {error}", ""

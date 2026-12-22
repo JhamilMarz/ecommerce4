@@ -523,4 +523,9 @@ def main(
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        exit_code = main()
+    finally:
+        # The compiler server outlives the run; free its memory once no task builds anymore.
+        gate.stop_build_servers()
+    sys.exit(exit_code)
