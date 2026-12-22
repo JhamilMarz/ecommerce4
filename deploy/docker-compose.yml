@@ -26,8 +26,13 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
-    command: start-dev
+    # Imports the realm file once; an existing realm is left untouched.
+    command: ["start-dev", "--import-realm"]
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
     environment:
+      KEYCLOAK_PROVISIONER_SECRET: ${KEYCLOAK_PROVISIONER_SECRET:?set it in deploy/.env (see deploy/.env.example)}
+      KEYCLOAK_SUPERADMIN_PASSWORD: ${KEYCLOAK_SUPERADMIN_PASSWORD:?set it in deploy/.env (see deploy/.env.example)}
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: keycloak

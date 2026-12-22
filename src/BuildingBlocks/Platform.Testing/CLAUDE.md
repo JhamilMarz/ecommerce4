@@ -15,11 +15,7 @@ Namespace `Platform.Testing`.
 public sealed class TenantRepositoryTests(PostgresFixture postgres)
 {
     [Fact]
-    public async Task Stores_tenant()
-    {
-        var connectionString = await postgres.CreateDatabaseAsync();
-        // open the context with connectionString, then assert
-    }
+    public async Task Stores_tenant() => _ = await postgres.CreateDatabaseAsync();
 }
 ```
 
@@ -29,8 +25,12 @@ In-memory RS256 key, no Keycloak, no network. Fixed `Issuer`/`Audience` constant
 - `CreatePlatformAdminToken(userId, locale?, zone?, extraClaims?)`: `realm_access.roles` has `platform-admin`, no `organization`.
 - `CreateToken(claims)`: valid token with exactly these claims. Negative: `CreateExpiredToken`, `CreateTokenSignedByOtherKey`, `CreateTokenWithWrongIssuer`, `CreateTokenWithWrongAudience`.
 - `services.TrustFakeJwtIssuer(issuer)`: every `JwtBearerOptions` trusts it (key, issuer, audience, no metadata, `MapInboundClaims=false`). Uses `ConfigureAll`: register it after `AddPlatformAuth` (in a test host: `ConfigureTestServices`), or the real setup overrides it.
-  - Replaces `TokenValidationParameters`: skew is zero and `NameClaimType` is not `sub`, unlike production.
-  - `AddPlatformAuth` still validates `Platform:Auth` `Authority` and `Audience` at startup: the test host needs both set (any valid values).
+  - Skew is zero and `NameClaimType` is not `sub`, unlike production. The test host still needs `Platform:Auth` `Authority` and `Audience` set (any valid values).
+
+### KeycloakFixture
+Real Keycloak with the realm of `deploy/keycloak/platform-realm.json`, ~30 s. Only in tests tagged `[Trait("Category", "E2E")]` (the gate skips them), as `IClassFixture` so other runs never start it. Docker missing → `InvalidOperationException`.
+- `Image` (must match compose; a test checks it), `BaseAddress`, `Authority`; credentials generated per start: `ProvisionerSecret`, `SuperadminPassword`, `AdminPassword`.
+- `GetUserTokenAsync(user, password)` (client `platform-dev`), `GetProvisionerTokenAsync()`, `GetAdminTokenAsync()` (master realm: creates users and adds members; the provisioner cannot).
 
 ## Not here
 - Test runner (only the xUnit extensibility package is referenced), fixtures of one module (keep in its test project), production helpers (keep in their building block).

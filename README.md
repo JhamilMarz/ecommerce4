@@ -41,7 +41,14 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     dotnet user-secrets set Platform:Auth:Authority "http://localhost:8080/realms/platform" --project src/Host/Platform.Host
     ```
-    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`. The realm `platform` does not exist in the local Keycloak until E04 creates it.
+    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`. Compose imports the realm `platform` from `deploy/keycloak/platform-realm.json` on the first start (an existing realm is not changed; to re-import, remove the Keycloak data with `docker compose -f deploy/docker-compose.yml down -v`, which also drops the databases).
+    - Add to `deploy/.env` (see `deploy/.env.example`): `KEYCLOAK_PROVISIONER_SECRET` (client secret of `platform-provisioner`) and `KEYCLOAK_SUPERADMIN_PASSWORD` (user `superadmin`, role `platform-admin`). Compose refuses to start without them.
+    - Get an access token with the dev client `platform-dev` (password grant, local use only):
+      ```bash
+      curl -s http://localhost:8080/realms/platform/protocol/openid-connect/token -d grant_type=password -d client_id=platform-dev -d username=superadmin --data-urlencode "password=<KEYCLOAK_SUPERADMIN_PASSWORD>"
+      ```
+      Send the `access_token` of the answer as `Authorization: Bearer <access token>`. It lives 300 s.
+    - Other clients: `platform-spa` (public, code + PKCE) and `platform-provisioner` (service account that creates organizations).
 7. Hosts with tenant schemas (products) run a migration pass over known tenants at startup. Switch it off with `Platform:MultiTenancy:MigrateOnStartup` = `false` (environment variable `Platform__MultiTenancy__MigrateOnStartup`). Default `true`; `Platform.Host` has no tenant schemas, so it does nothing there.
 
 ## Orchestrator (agents)
