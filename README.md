@@ -23,7 +23,7 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     docker compose -f deploy/docker-compose.yml up -d
     ```
-3. Run the gate (build, format, tests, coverage):
+3. Run the gate (context and secret checks, build, format, tests, coverage):
     ```bash
     python3 orchestrator/gate.py
     ```
@@ -41,7 +41,8 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     dotnet user-secrets set Platform:Auth:Authority "http://localhost:8080/realms/platform" --project src/Host/Platform.Host
     ```
-    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`.
+    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`. The realm `platform` does not exist in the local Keycloak until E04 creates it.
+7. Hosts with tenant schemas (products) run a migration pass over known tenants at startup. Switch it off with `Platform:MultiTenancy:MigrateOnStartup` = `false` (environment variable `Platform__MultiTenancy__MigrateOnStartup`). Default `true`; `Platform.Host` has no tenant schemas, so it does nothing there.
 
 ## Orchestrator (agents)
 

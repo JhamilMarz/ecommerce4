@@ -23,14 +23,14 @@ Namespace `Platform.MultiTenancy`.
 ```csharp
 builder.Services.AddTenantDbContext<ProductsDbContext>(connectionString);
 await using var scope = scopeFactory.CreateTenantScope(tenant);   // background job
+var db = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
 await migrator.MigrateAsync<ProductsDbContext>(tenant, ct);       // provisioning / startup runner
 ```
 
 ## Rules
 - Tenant tables are unqualified (no `ToTable(schema)`, no `HasDefaultSchema`, no `MigrationsHistoryTable` schema). `search_path` is the tenant schema only: `public` never resolves; tables and `__EFMigrationsHistory` land in the tenant schema.
 - A connection opened without a tenant throws `InvalidOperationException` before it opens: a bug, never a fallback schema.
-- Npgsql resets session state (`DISCARD ALL`) when a connection returns to the pool; never set `No Reset On Close`.
-- Never `AddDbContextPool` for a tenant DbContext: the interceptor is per scope.
+- Never `AddDbContextPool` for a tenant DbContext (the interceptor is per scope), never `No Reset On Close` (Npgsql resets session state when a connection returns to the pool).
 - Connections opened outside EF (`GetDbConnection().Open()`) skip the interceptor; use `Database.OpenConnection()`.
 
 ## Not here

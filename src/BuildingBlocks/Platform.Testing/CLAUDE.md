@@ -5,9 +5,9 @@ Shared test support. Only test projects reference it; never production code. Rul
 ## Public API
 Namespace `Platform.Testing`.
 
-- `PostgresFixture`: one PostgreSQL container per test assembly (xUnit v3 `IAsyncLifetime`). Uses the Docker daemon of the environment.
+- `PostgresFixture`: one PostgreSQL container per test assembly (xUnit v3 `IAsyncLifetime`). Uses the Docker daemon; Docker missing → `InvalidOperationException` (a failing run, never a skipped one).
 - `PostgresFixture.Image`: `postgres:18-alpine`. Must match `deploy/docker-compose.yml`.
-- `CreateDatabaseAsync(CancellationToken = default)`: new empty database, returns its connection string.
+- `CreateDatabaseAsync(CancellationToken = default)`: new empty database, returns its connection string. Each database pools connections: very many in one assembly can reach the Postgres `max_connections` (100).
 
 ```csharp
 [assembly: AssemblyFixture(typeof(PostgresFixture))]
@@ -23,18 +23,17 @@ public sealed class TenantRepositoryTests(PostgresFixture postgres)
 }
 ```
 
-Docker missing → `InvalidOperationException`: a failing run, never a skipped one.
-
 ### FakeJwtIssuer
 In-memory RS256 key, no Keycloak, no network. Fixed `Issuer`/`Audience` constants. Optional `TimeProvider`; dispose it. Never reference `Platform.Auth`.
 - `CreateTenantUserToken(userId, tenantKey, tenantId, roleIds?, locale?, zone?, extraClaims?)`: `sub`, `organization` object, `roles` array, `locale`, `zoneinfo`.
 - `CreatePlatformAdminToken(userId, locale?, zone?, extraClaims?)`: `realm_access.roles` has `platform-admin`, no `organization`.
 - `CreateToken(claims)`: valid token with exactly these claims. Negative: `CreateExpiredToken`, `CreateTokenSignedByOtherKey`, `CreateTokenWithWrongIssuer`, `CreateTokenWithWrongAudience`.
-- `services.TrustFakeJwtIssuer(issuer)`: every `JwtBearerOptions` trusts it (key, issuer, audience, no metadata, no skew, `MapInboundClaims=false`).
+- `services.TrustFakeJwtIssuer(issuer)`: every `JwtBearerOptions` trusts it (key, issuer, audience, no metadata, `MapInboundClaims=false`). Uses `ConfigureAll`: register it after `AddPlatformAuth` (in a test host: `ConfigureTestServices`), or the real setup overrides it.
+  - Replaces `TokenValidationParameters`: skew is zero and `NameClaimType` is not `sub`, unlike production.
+  - `AddPlatformAuth` still validates `Platform:Auth` `Authority` and `Audience` at startup: the test host needs both set (any valid values).
 
 ## Not here
-- Test runner: only the xUnit extensibility package is referenced here.
-- Fixtures of one module (keep in its test project) and production helpers (keep in their building block).
+- Test runner (only the xUnit extensibility package is referenced), fixtures of one module (keep in its test project), production helpers (keep in their building block).
 
 ## Test
 `dotnet test tests/Platform.Testing.Tests` (needs Docker).

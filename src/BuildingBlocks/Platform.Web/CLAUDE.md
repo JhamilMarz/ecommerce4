@@ -6,17 +6,20 @@ HTTP and host plumbing shared by every service: Problem Details, exception handl
 Host (`Program.cs`), in this order:
 ```csharp
 builder.Services.AddPlatformWeb();                    // logging, Problem Details, error log, health, TimeProvider, behaviors
+builder.Services.AddPlatformAuth();                   // Platform.Auth, after AddPlatformWeb
 builder.Services.AddRequiredDatabase("Platform");     // /health/ready = 503 without this database
 builder.Services.AddModules(builder.Configuration, modules);
 builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped); // generated; the host calls it
 var app = builder.Build();
 app.UsePlatformWeb();                                 // middleware, /health/live, /health/ready
+app.UsePlatformAuth();                                // Platform.Auth: authentication + authorization
 app.MapModules();
 ```
 
-- `IModule`: `Name`, `AddServices(services, configuration)`, `MapEndpoints(endpoints)`. Names are unique, ignoring case.
-- `AddModules` (once per host) and `MapModules`.
-- `ResultProblemExtensions.ToProblem(this Result)`: failed result → Problem Details with the status of its `ErrorType`.
+- `IModule`: `Name`, `AddServices(services, configuration)`, `MapEndpoints(endpoints)`. Names are unique, ignoring case. `AddModules` (once per host) and `MapModules`.
+- `ResultProblemExtensions.ToProblem(this Result)`: failed result → Problem Details with the status of its `ErrorType`. Endpoints always return `ToProblem()`, never their own `TypedResults.Problem`: `instance` and `traceId` would be missing.
+- Exceptions: `UsePlatformWeb` handles every one (500 + error log). An `IExceptionHandler` of the host never runs.
+- Internal extension point `IRequestIdentitySource` (visible to `Platform.Auth`): `RequestIdentityMiddleware` puts `TenantId`/`UserId` in the log scope; without a source, none.
 - `IErrorLog.Record(new UnexpectedError(code, exception) { TenantId = ... })`: queues an unexpected error; never blocks, never throws. Use it outside requests too.
 - `PlatformService`: `Name`, `BeginLogScope(logger)` for background work.
 - Options: `Platform:ErrorLog` (`ErrorLogOptions`), `Platform:RequestLogging` (`RequestLoggingOptions`), `Platform:ServiceName`.
@@ -30,8 +33,7 @@ return result.IsFailure ? result.ToProblem() : Results.Ok(result.Value);
 Automatic in the Mediator pipeline (registered by `AddPlatformWeb`, nothing to add): `ValidationBehavior` runs the module's FluentValidation `IValidator<T>` before the handler and returns a `ValidationError`; `FailureLoggingBehavior` logs the error code of failed results, never their content.
 
 ## Not here
-- Module error codes and messages (module `Domain/`).
-- Database access (`Platform.Persistence`), authentication (`Platform.Auth`), permission manifests ([ADR-0011](../../../docs/adr/0011-module-manifest.md), later epic).
+- Module error codes (module `Domain/`), database access (`Platform.Persistence`), authentication (`Platform.Auth`), permission manifests ([ADR-0011](../../../docs/adr/0011-module-manifest.md), later epic).
 - Personal data in logs: no message content; logs carry routes, not paths. The error log keeps paths (access-controlled, see docs/errors.md).
 
 ## Test

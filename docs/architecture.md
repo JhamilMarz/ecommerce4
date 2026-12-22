@@ -29,10 +29,12 @@ src/
     Platform.SharedKernel/    Result, Error, ValidationError, Money (planned: entity base, domain events)
     Platform.Web/             ProblemDetails, exception handler, error_log writer, logging, health, TimeProvider,
                               IModule registration, Mediator behaviors (planned: manifest registration, E06)
-    Platform.Auth/            JWT validation, current user/tenant, RequirePermission, permission cache, service-to-service tokens
-    Platform.MultiTenancy/    tenant resolution, search_path interceptor, tenant schema migration runner
+    Platform.Auth/            JWT validation, ICurrentUser, RequirePermission/RequirePlatformAdmin, IPermissionChecker + permission cache
+                              (planned: service-to-service tokens, E09)
+    Platform.MultiTenancy/    ITenantContext, AddTenantDbContext (search_path interceptor), CreateTenantScope, tenant schema migrator,
+                              lazy provisioning and startup migration runner
     Platform.Persistence/     EF Core base, audit interceptor, outbox
-    Platform.Testing/         PostgreSQL Testcontainers fixture (planned: fake JWT issuer, E03)
+    Platform.Testing/         PostgreSQL Testcontainers fixture, fake JWT issuer (FakeJwtIssuer)
                               API and rules per block: src/BuildingBlocks/*/CLAUDE.md
   Modules/
     Tenants/  Identity/  Access/  Currencies/  Audit/  Diagnostics/
@@ -74,7 +76,7 @@ SPA ─ Bearer JWT ───────► products-api
         ├ validate signature locally (JWKS cached by the JWT handler)       → 0 calls
         ├ tenant = `organization` claim → schema name (memory cache)
         └ permissions = token `roles` → role→permissions map of the tenant
-             (HybridCache in memory, TTL 5 min; miss → 1 call to platform /internal)
+             (HybridCache in memory, TTL 5 min; miss → `IPermissionSource`: in platform-api the Access module (E06), in a product 1 call to platform /internal (E09))
 ```
 - Token claims: `sub` (user id), `organization` (`{"<tenant key>": {"id": "<tenant id>"}}`, ADR-0003), `roles` (tenant role ids), `locale`, `zoneinfo`. **No permission list in the token.**
 - Access module is the source of truth for role assignments and syncs them to a Keycloak user attribute mapped into `roles`.
@@ -91,7 +93,7 @@ SPA ─ Bearer JWT ───────► products-api
 | Keycloak | `keycloak` DB | Keycloak organizations |
 
 - One EF Core model per product DbContext; a connection interceptor runs `SET search_path` per tenant (one connection pool, no per-tenant model).
-- Tenant schemas are provisioned lazily on first use and migrated by a background runner tracking versions per schema.
+- Tenant schemas are provisioned lazily on first use and migrated by a background runner tracking versions per schema in `public.tenant_schema_versions` of the product database.
 
 ## Cross-cutting
 | Concern | Approach | ADR |
@@ -100,7 +102,7 @@ SPA ─ Bearer JWT ───────► products-api
 | Errors | `Result<T>` for expected errors, RFC 9457 Problem Details, error codes, `traceId` | 0006 |
 | Events | Outbox table in Postgres + background dispatcher, `IEventBus` abstraction | 0005 |
 | Cache | `HybridCache`, memory only (Redis L2 later) | 0002 |
-| Logs | Built-in JSON console logger, scopes with service name and traceId (tenant/user scope planned, E03) | 0007 |
+| Logs | Built-in JSON console logger, scopes with service name, traceId and, after authentication, `TenantId`/`UserId` (ids only) | 0007 |
 | Audit | Opt-in `IAudited` entities, old/new values, same transaction | 0010 |
 | i18n / time / money | UTC, IANA zones, ISO 4217 `Money`, codes translated in the client | 0008 |
 | Background jobs | `BackgroundService` + `PeriodicTimer` | 0005 |

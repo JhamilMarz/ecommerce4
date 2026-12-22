@@ -21,7 +21,7 @@ app.MapModules();
 
 ### Current user
 Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw claims. Claims are read once per request.
-- `IsAuthenticated`, `UserId` (`sub`), `Tenant` (`CurrentTenant(Key, Id)` or null), `RoleIds` (tenant role ids of `roles`), `Locale`, `TimeZone` (`zoneinfo`), `IsPlatformAdmin`.
+- `IsAuthenticated`, `UserId` (`sub`), `Tenant` (`organization`: `CurrentTenant(Key, Id)` or null), `RoleIds` (tenant role ids of `roles`), `Locale`, `TimeZone` (`zoneinfo`), `IsPlatformAdmin`.
 - Anonymous: `IsAuthenticated == false`, `UserId == Guid.Empty`, no tenant, no roles, null strings.
 - No tenant (null): zero or several organizations, malformed JSON, key outside `[a-z0-9_]{3,30}`, missing/invalid id. Logged once per request at `Warning` with the user id only (not for platform admins, who have no tenant by design).
 - `IsPlatformAdmin` only from `realm_access.roles` containing `platform-admin`; `roles` never grants it.

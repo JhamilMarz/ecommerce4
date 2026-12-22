@@ -7,6 +7,7 @@ Rules every agent and human follows. Rules that can be checked by tools are enfo
 - Code, comments, docs, commits: English.
 - Prefer the BCL and source generators. A new NuGet dependency needs a reason in the task or an ADR. Never add commercial-license packages (MediatR ≥13, AutoMapper ≥15, MassTransit ≥9, Duende).
 - `internal` by default. Public surface of a module = module entry point + `.Contracts` project.
+- Every building block has a `CLAUDE.md` of at most 40 lines: purpose, public API with a short usage example, what does not belong there, test command. Link to docs instead of repeating rules.
 
 ## Naming
 | Item | Convention | Example |
@@ -32,12 +33,19 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - Expected failures (validation, not found, conflict, forbidden) → `Result.Failure(Error)`. **Never throw for expected failures.**
 - Exceptions only for bugs and infrastructure failures; the global handler turns them into 500 + `error_log`.
 - Each module defines its errors in `Domain/<Module>Errors.cs` (see [errors.md](errors.md)).
+- Pipeline behaviors constrain `TResponse : IFailureFactory<TResponse>`, so they build a failed `Result` or `Result<T>` without reflection.
+- Endpoints return `result.ToProblem()`, never their own `TypedResults.Problem` (`instance` and `traceId` would be missing). The host gets exception handling from `UsePlatformWeb`; its own `IExceptionHandler` never runs.
 
 ## Persistence
 - EF Core + Npgsql. Reads: `AsNoTracking`, project to DTOs in the query. Dapper only with a justified hot path.
 - Migrations per DbContext; never edit an applied migration. Tenant schema migrations must be idempotent and expand/contract compatible (N and N+1 coexist during rollout).
 - Money: `numeric(19,4)`; exchange rates: `numeric(19,8)`; timestamps: `timestamptz` (UTC).
 - Entities needing audit implement `IAudited`; sensitive fields get `[AuditIgnore]`.
+- Tenant DbContexts (schema per tenant): register only with `AddTenantDbContext<T>`, tables unqualified (no `HasDefaultSchema`, no schema in `ToTable`), open connections with `Database.OpenConnection()`, never pool them. See [Platform.MultiTenancy](../src/BuildingBlocks/Platform.MultiTenancy/CLAUDE.md).
+- PostgreSQL advisory lock keys must not repeat. Single objects use a one-key bigint constant; per-object locks use the two-key form `(namespace int, hashtext(name))`. Registry: error log schema `7310034283826852975`, `public.tenant_schema_versions` creation `5482119318840672611`, tenant schemas namespace `1414745393`. Add new keys here.
+
+## Hosting
+- A health check enforces its own timeout, shorter than the timeout of its registration (`DatabaseHealthCheck`: 2.5 s against 3 s), or `failureStatus` can be ignored on timeout.
 
 ## Time, money, language
 - Use `TimeProvider` (injected), never `DateTime.Now`/`UtcNow`. Store and return UTC ISO 8601. `DateOnly` for dates without time.
@@ -53,6 +61,9 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - xUnit v3, Testcontainers PostgreSQL, fake JWT issuer from `Platform.Testing`. Real Keycloak only in a few end-to-end tests tagged `Category=E2E`.
 - Each slice: handler tests (happy path + every error code) and one endpoint integration test.
 - Architecture tests (ArchUnitNET) guard module boundaries.
+- Host tests use `HostFactory` (tests/Platform.Host.Tests), never `WebApplicationFactory<Program>` directly, so a developer's `Ops` user secret is never read; a test that needs `Ops` sets it from `Platform.Testing`.
+- With the fallback policy an unknown route answers 401, not 404, without a token: send one (`HostFactory.CreateAuthenticatedClient`) or call `/health/live`.
+- Tests of background loops with fakes hold the loop at each step (for example a semaphore in the fake store) instead of letting it spin, and avoid fixed `Task.Delay` waits for "nothing happened".
 - Coverage: ≥ 80% `src/`, ≥ 70% `samples/`. Enforced by the gate.
 - Test names: `Method_State_Expected` or `Should_<behavior>_When_<condition>`.
 
@@ -60,6 +71,7 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - Single branch `main` (serial agents). One task = one commit.
 - Conventional Commits with task id: `feat(tenants): create tenant [E04-T002]`.
 - Never commit `.env`, secrets, or generated coverage files.
+- The gate secret scan also reads prose: never write the word password or secret directly followed by a colon or equals sign in a task, doc or finding. Reword it, or add the file to `orchestrator/secret_allowlist.txt` with a reason.
 
 ## Definition of Done (a task)
 1. Acceptance criteria met.
