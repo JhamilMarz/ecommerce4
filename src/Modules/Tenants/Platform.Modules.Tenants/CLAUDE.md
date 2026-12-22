@@ -12,6 +12,9 @@ Tenant lifecycle (create, suspend) and settings (locale, time zone, local and re
 ## Domain
 `Domain/Tenant`: change it only through `Create`, `Suspend`, `Activate`, `ChangeSettings`. Broken rules throw `ArgumentException`; validate input before calling.
 
+## Keycloak
+Features use `Organizations/ITenantOrganizations`, never HTTP. Settings `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) are required at startup.
+
 ## Golden slice
 none yet
 

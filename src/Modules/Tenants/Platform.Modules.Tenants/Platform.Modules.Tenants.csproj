@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Platform.Modules.Tenants.Contracts/Platform.Modules.Tenants.Contracts.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/Platform.Keycloak/Platform.Keycloak.csproj" />
     <!-- TenantInfo: the validity rule of the tenant key. -->
     <ProjectReference Include="../../../BuildingBlocks/Platform.MultiTenancy/Platform.MultiTenancy.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/Platform.Persistence/Platform.Persistence.csproj" />

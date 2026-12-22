@@ -57,7 +57,7 @@
     {"id": "E04-T003", "file": "E04-T003-paging.md", "status": "done", "depends_on": ["E04-T002"]},
     {"id": "E04-T004", "file": "E04-T004-keycloak-admin-client.md", "status": "done", "depends_on": []},
     {"id": "E04-T005", "file": "E04-T005-tenants-module.md", "status": "done", "depends_on": ["E04-T002"]},
-    {"id": "E04-T006", "file": "E04-T006-organization-client.md", "status": "todo", "depends_on": ["E04-T004", "E04-T005"]},
+    {"id": "E04-T006", "file": "E04-T006-organization-client.md", "status": "done", "depends_on": ["E04-T004", "E04-T005"]},
     {"id": "E04-T007", "file": "E04-T007-create-tenant.md", "status": "todo", "depends_on": ["E04-T006"]},
     {"id": "E04-T008", "file": "E04-T008-get-list-tenants.md", "status": "todo", "depends_on": ["E04-T003", "E04-T007"]},
     {"id": "E04-T009", "file": "E04-T009-suspend-activate-tenant.md", "status": "todo", "depends_on": ["E04-T007"]},

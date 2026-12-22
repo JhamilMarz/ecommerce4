@@ -49,7 +49,12 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
       ```
       Send the `access_token` of the answer as `Authorization: Bearer <access token>`. It lives 300 s.
     - Other clients: `platform-spa` (public, code + PKCE) and `platform-provisioner` (service account that creates organizations).
-7. Hosts with tenant schemas (products) run a migration pass over known tenants at startup. Switch it off with `Platform:MultiTenancy:MigrateOnStartup` = `false` (environment variable `Platform__MultiTenancy__MigrateOnStartup`). Default `true`; `Platform.Host` has no tenant schemas, so it does nothing there.
+7. Keycloak Admin API settings `Platform:Keycloak`, used to manage the organizations of tenants: `BaseUrl` (Keycloak as the host reaches it), `Realm`, `ClientId` and `ClientSecret`. `appsettings.Development.json` sets all but the last for the local Keycloak. The host does not start without it, so set it as a user secret, with the `KEYCLOAK_PROVISIONER_SECRET` of `deploy/.env`:
+    ```bash
+    dotnet user-secrets set Platform:Keycloak:ClientSecret "<KEYCLOAK_PROVISIONER_SECRET>" --project src/Host/Platform.Host
+    ```
+    Outside Development use the environment variables `Platform__Keycloak__BaseUrl`, `Platform__Keycloak__Realm`, `Platform__Keycloak__ClientId` and `Platform__Keycloak__ClientSecret`. A missing or invalid value stops the host at startup with a message naming the key.
+8. Hosts with tenant schemas (products) run a migration pass over known tenants at startup. Switch it off with `Platform:MultiTenancy:MigrateOnStartup` = `false` (environment variable `Platform__MultiTenancy__MigrateOnStartup`). Default `true`; `Platform.Host` has no tenant schemas, so it does nothing there.
 
 ## Orchestrator (agents)
 

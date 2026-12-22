@@ -34,6 +34,11 @@ public sealed class HostFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:Platform", string.Empty);
         builder.UseSetting("Platform:Auth:Authority", Authority);
         builder.UseSetting("Platform:Auth:Audience", FakeJwtIssuer.Audience);
+        // Fake values: required at startup, and no host test calls the Admin API.
+        builder.UseSetting("Platform:Keycloak:BaseUrl", "https://fake-keycloak.test");
+        builder.UseSetting("Platform:Keycloak:Realm", "platform");
+        builder.UseSetting("Platform:Keycloak:ClientId", "fake-client");
+        builder.UseSetting("Platform:Keycloak:ClientSecret", "fake-value");
         builder.ConfigureTestServices(services => services.TrustFakeJwtIssuer(Issuer));
     }
 
