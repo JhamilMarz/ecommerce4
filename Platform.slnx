@@ -11,11 +11,16 @@
   <Folder Name="/src/Host/">
     <Project Path="src/Host/Platform.Host/Platform.Host.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Tenants/">
+    <Project Path="src/Modules/Tenants/Platform.Modules.Tenants.Contracts/Platform.Modules.Tenants.Contracts.csproj" />
+    <Project Path="src/Modules/Tenants/Platform.Modules.Tenants/Platform.Modules.Tenants.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Platform.Architecture.Tests/Platform.Architecture.Tests.csproj" />
     <Project Path="tests/Platform.Auth.Tests/Platform.Auth.Tests.csproj" />
     <Project Path="tests/Platform.Host.Tests/Platform.Host.Tests.csproj" />
     <Project Path="tests/Platform.Keycloak.Tests/Platform.Keycloak.Tests.csproj" />
+    <Project Path="tests/Platform.Modules.Tenants.Tests/Platform.Modules.Tenants.Tests.csproj" />
     <Project Path="tests/Platform.MultiTenancy.Tests/Platform.MultiTenancy.Tests.csproj" />
     <Project Path="tests/Platform.Persistence.Tests/Platform.Persistence.Tests.csproj" />
     <Project Path="tests/Platform.SharedKernel.Tests/Platform.SharedKernel.Tests.csproj" />

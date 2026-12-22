@@ -1,11 +1,12 @@
 using Platform.Auth;
+using Platform.Modules.Tenants;
 using Platform.Web;
 using Platform.Web.Modules;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Every module of this host, listed explicitly (no assembly scanning).
-IModule[] modules = [];
+IModule[] modules = [new TenantsModule()];
 
 builder.Services.AddPlatformWeb();
 builder.Services.AddPlatformAuth();

@@ -13,5 +13,6 @@
     <ProjectReference Include="../../BuildingBlocks/Platform.Auth/Platform.Auth.csproj" />
     <ProjectReference Include="../../BuildingBlocks/Platform.SharedKernel/Platform.SharedKernel.csproj" />
     <ProjectReference Include="../../BuildingBlocks/Platform.Web/Platform.Web.csproj" />
+    <ProjectReference Include="../../Modules/Tenants/Platform.Modules.Tenants/Platform.Modules.Tenants.csproj" />
   </ItemGroup>
 </Project>
