@@ -17,3 +17,4 @@ Never rewrite an accepted ADR's decision: supersede it with a new one.
 | [0010](0010-audit-trail.md) | Opt-in audit trail with old/new values | Accepted |
 | [0011](0011-module-manifest.md) | Module manifest for permissions and menus | Accepted |
 | [0012](0012-context-engineering.md) | Context engineering and serial agent orchestration | Accepted |
+| [0013](0013-module-schema-migrations.md) | Platform module schemas migrated by the host at startup | Accepted |
