@@ -110,8 +110,8 @@ public sealed class AuthenticationTests : IDisposable
 
         using var response = await SendAsync(app, path, token: null);
 
-        Assert.NotEqual(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
+        // No required database in this host: both endpoints are healthy.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     public void Dispose() => _issuer.Dispose();

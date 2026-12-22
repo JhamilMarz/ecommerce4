@@ -48,7 +48,7 @@
     {"id": "C-010", "file": "changes/C-010-public-problem-helper.md", "status": "done", "depends_on": ["E03-T011"]},
     {"id": "C-011", "file": "changes/C-011-migrator-unlock-failure.md", "status": "done", "depends_on": ["E03-T011"]},
     {"id": "C-012", "file": "changes/C-012-package-pins-review.md", "status": "done", "depends_on": ["E03-T011"]},
-    {"id": "C-013", "file": "changes/C-013-auth-tests-hardening.md", "status": "todo", "depends_on": ["E03-T011"]},
+    {"id": "C-013", "file": "changes/C-013-auth-tests-hardening.md", "status": "done", "depends_on": ["E03-T011"]},
     {"id": "C-014", "file": "changes/C-014-multitenancy-tests-hardening.md", "status": "todo", "depends_on": ["E03-T011"]},
     {"id": "C-015", "file": "changes/C-015-workflow-doc-gate-flow.md", "status": "todo", "depends_on": ["E03-T011"]},
     {"id": "C-016", "file": "changes/C-016-add-migration-tenant-notes.md", "status": "todo", "depends_on": ["E03-T011"]}

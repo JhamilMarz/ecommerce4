@@ -67,11 +67,16 @@ public sealed class PermissionCheckerTests
     [Fact]
     public async Task Should_CallSourceOnce_When_FirstChecksAreConcurrent()
     {
-        var source = new CountingSource { Delay = TimeSpan.FromMilliseconds(200) };
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new CountingSource { Gate = gate.Task };
         await using var provider = Build(source);
 
-        var results = await Task.WhenAll(Enumerable.Range(0, 10)
-            .Select(_ => Task.Run(() => Check(provider, _tenantA, [_roleId], Permission), TestContext.Current.CancellationToken)));
+        var checks = Enumerable.Range(0, 10)
+            .Select(_ => Task.Run(() => Check(provider, _tenantA, [_roleId], Permission), TestContext.Current.CancellationToken))
+            .ToArray();
+        await source.Started.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        gate.SetResult();
+        var results = await Task.WhenAll(checks);
 
         Assert.All(results, Assert.True);
         Assert.Equal(1, source.Calls);
@@ -179,6 +184,17 @@ public sealed class PermissionCheckerTests
         Assert.Contains(nameof(IPermissionSource), exception.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Should_RegisterCheckerAndHybridCache_When_AddPlatformAuthRuns()
+    {
+        var builder = AuthTestApp.CreateBuilder();
+        await using var app = builder.Build();
+        await using var scope = app.Services.CreateAsyncScope();
+
+        Assert.IsType<PermissionChecker>(scope.ServiceProvider.GetRequiredService<IPermissionChecker>());
+        Assert.NotNull(app.Services.GetService<HybridCache>());
+    }
+
     private static ServiceProvider Build(CountingSource source, HybridCache? cache = null, string? ttl = null)
     {
         var services = new ServiceCollection();
@@ -193,8 +209,10 @@ public sealed class PermissionCheckerTests
         services.AddHybridCache();
         if (cache is CapturingCache capturing)
         {
-            capturing.Inner = services.BuildServiceProvider().GetRequiredService<HybridCache>();
-            services.AddSingleton<HybridCache>(capturing);
+            capturing.Attach(services.BuildServiceProvider());
+
+            // Registered by factory so the container disposes it (and the inner provider) with the provider.
+            services.AddSingleton<HybridCache>(_ => capturing);
         }
 
         services.AddSingleton<IPermissionSource>(source);
@@ -239,10 +257,15 @@ public sealed class PermissionCheckerTests
         private int _calls;
         private int _fail;
         private readonly List<Guid> _tenants = [];
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public TimeSpan Delay { get; init; }
+        /// <summary>When set, the source waits for it before answering.</summary>
+        public Task? Gate { get; init; }
+
+        /// <summary>Completes when the first call reaches the source.</summary>
+        public Task Started => _started.Task;
 
         public bool FailNext
         {
@@ -270,9 +293,10 @@ public sealed class PermissionCheckerTests
                 _tenants.Add(tenantId);
             }
 
-            if (Delay > TimeSpan.Zero)
+            _started.TrySetResult();
+            if (Gate is not null)
             {
-                await Task.Delay(Delay, cancellationToken);
+                await Gate.WaitAsync(cancellationToken);
             }
 
             if (Interlocked.Exchange(ref _fail, 0) == 1)
@@ -291,9 +315,19 @@ public sealed class PermissionCheckerTests
         }
     }
 
-    private sealed class CapturingCache : HybridCache
+    private sealed class CapturingCache : HybridCache, IDisposable
     {
-        public HybridCache Inner { get; set; } = null!;
+        private ServiceProvider? _owner;
+
+        public HybridCache Inner { get; private set; } = null!;
+
+        public void Attach(ServiceProvider owner)
+        {
+            _owner = owner;
+            Inner = owner.GetRequiredService<HybridCache>();
+        }
+
+        public void Dispose() => _owner?.Dispose();
 
         public HybridCacheEntryOptions? Options { get; private set; }
 

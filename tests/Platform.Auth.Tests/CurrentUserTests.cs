@@ -76,15 +76,25 @@ public sealed class CurrentUserTests : IDisposable
     [Theory]
     [InlineData("zero")]
     [InlineData("malformed")]
+    [InlineData("invalid-key")]
+    [InlineData("invalid-id")]
     public async Task Should_LogWarningOnceWithUserIdOnly_When_TokenHasNoTenant(string kind)
     {
         using var logs = new WarningLogProvider();
         await using var app = await AuthTestApp.StartAsync(_issuer, logs);
         var userId = Guid.NewGuid();
         var claims = new Dictionary<string, object> { ["sub"] = userId.ToString() };
-        if (kind == "malformed")
+        switch (kind)
         {
-            claims["organization"] = "{secret-claim-value";
+            case "malformed":
+                claims["organization"] = "{secret-claim-value";
+                break;
+            case "invalid-key":
+                claims["organization"] = Org("Secret-Key", _tenantId.ToString());
+                break;
+            case "invalid-id":
+                claims["organization"] = Org("acme", "secret-claim-value");
+                break;
         }
 
         var token = _issuer.CreateToken(claims);
@@ -118,6 +128,19 @@ public sealed class CurrentUserTests : IDisposable
         Assert.True(me.IsPlatformAdmin);
         Assert.Equal(userId, me.UserId);
         Assert.Null(me.Tenant);
+    }
+
+    [Fact]
+    public async Task Should_NotLogWarning_When_UserIsPlatformAdminWithoutTenant()
+    {
+        using var logs = new WarningLogProvider();
+        await using var app = await AuthTestApp.StartAsync(_issuer, logs);
+
+        var me = await GetMeAsync(app, AuthTestApp.MePath, _issuer.CreatePlatformAdminToken(Guid.NewGuid()));
+
+        Assert.True(me.IsPlatformAdmin);
+        Assert.Null(me.Tenant);
+        Assert.Empty(logs.Warnings);
     }
 
     [Fact]
