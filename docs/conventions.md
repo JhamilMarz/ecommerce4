@@ -38,6 +38,7 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 
 ## Persistence
 - EF Core + Npgsql. Reads: `AsNoTracking`, project to DTOs in the query. Dapper only with a justified hot path.
+- List endpoints are always paged: `page`/`pageSize` query parameters, `this.AddPageRequestRules()` in the validator, `ToPageAsync` on a query with a total order; response `Page<T>`.
 - Migrations per DbContext; never edit an applied migration. Tenant schema migrations must be idempotent and expand/contract compatible (N and N+1 coexist during rollout).
 - Money: `numeric(19,4)`; exchange rates: `numeric(19,8)`; timestamps: `timestamptz` (UTC).
 - Entities needing audit implement `IAudited`; sensitive fields get `[AuditIgnore]`.

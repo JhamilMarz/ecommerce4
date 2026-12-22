@@ -20,16 +20,20 @@ internal sealed class TenantsDbContextFactory() : ModuleDbContextFactory<Tenants
 modelBuilder.HasDefaultSchema("tenants");
 ```
 
+Paging (every list endpoint): `IPageRequest`, `PageRequest` (`page` 1, `pageSize` 20, max 100), `PageRequestRules`, `Page<T>`, `ToPageAsync` on an ordered query (end the order with a unique column).
+```csharp
+// endpoint binds [AsParameters] PageRequest; query: IPageRequest; validator ctor: this.AddPageRequestRules();
+var page = await db.Items.AsNoTracking().OrderBy(i => i.Name).ThenBy(i => i.Id)
+    .ToPageAsync(query, i => new ItemDto(i.Id, i.Name), cancellationToken);
+```
+
 ## Add a migration
-Module project: `<PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />` and the factory above. Then:
-```
-dotnet tool restore
-dotnet ef migrations add <Name> --project src/Modules/<M>/Platform.Modules.<M> --context <M>DbContext --output-dir Persistence/Migrations
-```
+Module project: `<PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />` and the factory above. Then `dotnet tool restore` and:
+`dotnet ef migrations add <Name> --project src/Modules/<M>/Platform.Modules.<M> --context <M>DbContext --output-dir Persistence/Migrations`
 `**/Migrations/*.cs` is generated code (`.editorconfig`). Never edit an applied migration; expand/contract only.
 
 ## Not here
-- Tenant schemas (`Platform.MultiTenancy`), audit interceptor and outbox (E08), paging.
+- Tenant schemas (`Platform.MultiTenancy`), audit interceptor and outbox (E08), cursor paging, client sorting.
 
 ## Test
 `dotnet test tests/Platform.Persistence.Tests` (needs Docker).
