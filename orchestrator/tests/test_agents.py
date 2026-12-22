@@ -158,10 +158,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(option(agents.build_review_command(), "--output-format"), "json")
 
     def test_should_pass_pinned_model_id_when_given_alias(self):
-        for alias in ("opus", "sonnet", "haiku"):
+        for alias, model in (("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"), ("haiku", "claude-haiku-5-5")):
             with self.subTest(alias):
-                self.assertEqual(option(agents.build_command(alias, "low"), "--model"), f"claude-{alias}-5-5")
-        self.assertEqual(option(agents.build_review_command(), "--model"), "claude-sonnet-5-5")
+                self.assertEqual(option(agents.build_command(alias, "low"), "--model"), model)
+        self.assertEqual(option(agents.build_review_command(), "--model"), "claude-sonnet-5-6")
 
     def test_should_pass_effort_and_limits_when_building_commands(self):
         cases = (

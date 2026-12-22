@@ -33,4 +33,3 @@ A decision moves forward only when its trigger is met; then update the ADR statu
 | Automatic exchange rates | tenants request it | background job per provider | 0008 |
 | Parallel agents | serial execution is the bottleneck | git worktrees, one agent per independent task | 0012 |
 | Frontend repo | backend v1.0 API stable | Angular + PrimeNG + Tailwind repo, client generated from OpenAPI | 0012 |
-| Agent model pins `claude-opus-5-5`, `claude-sonnet-5-5` | owner decides to move to the 5-6 ids | change `MODEL_IDS` in `orchestrator/agents.py`, its tests and the table in `docs/agent-workflow.md` | 0012 |

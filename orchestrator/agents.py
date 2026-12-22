@@ -55,7 +55,7 @@ REVIEWER_EFFORT = "high"
 REVIEWER_TOOLS = ("Read", "Glob", "Grep")
 
 # Pinned: an alias moves to a new version without notice.
-MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
+MODEL_IDS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 DEFAULT_EFFORTS = {"opus": "high", "sonnet": "medium", "haiku": "medium"}
 TRIAGE_EFFORT = "high"
 

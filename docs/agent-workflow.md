@@ -113,8 +113,8 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 
 | Task `model` | Pinned id | Implementer effort | Retry cap |
 |---|---|---|---|
-| `opus` | `claude-opus-5-5` | `high` | `xhigh` |
-| `sonnet` | `claude-sonnet-5-5` | `medium` | `high` |
+| `opus` | `claude-opus-5-6` | `high` | `xhigh` |
+| `sonnet` | `claude-sonnet-5-6` | `medium` | `high` |
 | `haiku` | `claude-haiku-5-5` | `medium` | `high` |
 
 - Implementer effort: task `effort:` if set, else `high` when `triage: true`, else the table.

@@ -185,7 +185,7 @@ class RunTests(unittest.TestCase):
         code, output = self.run_main(self.edits()[:2], [GREEN] * 2, ["unreadable", REJECTED, APPROVED])
         self.assertEqual(code, 0)
         self.assertEqual(self.efforts, ["medium", "high"])
-        self.assertIn("X-1: attempt 2 of 3 (claude-sonnet-5-5, effort high)", output)
+        self.assertIn("X-1: attempt 2 of 3 (claude-sonnet-5-6, effort high)", output)
 
     def test_should_block_task_when_every_answer_is_invalid(self):
         code, _ = self.run_main([self.edit()], [GREEN], ["approved"] * 3)
@@ -533,7 +533,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual((first["role"], first["attempt"]), ("implementer", 1))
         self.assertEqual((first["model"], first["effort"]), ("claude-haiku-5-5", "medium"))
         self.assertEqual((first["num_turns"], first["cache_creation_input_tokens"]), (3, 4))
-        self.assertEqual((second["role"], second["model"], second["effort"]), ("reviewer", "claude-sonnet-5-5", "high"))
+        self.assertEqual((second["role"], second["model"], second["effort"]), ("reviewer", "claude-sonnet-5-6", "high"))
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_should_not_count_metrics_file_when_checking_paths(self):
