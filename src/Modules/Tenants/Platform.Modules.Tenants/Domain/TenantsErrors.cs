@@ -6,4 +6,6 @@ namespace Platform.Modules.Tenants.Domain;
 internal static class TenantsErrors
 {
     public static readonly Error KeyTaken = Error.Conflict("TENANT.KEY_TAKEN", "Tenant key already in use");
+
+    public static readonly Error NotFound = Error.NotFound("TENANT.NOT_FOUND", "Tenant not found");
 }

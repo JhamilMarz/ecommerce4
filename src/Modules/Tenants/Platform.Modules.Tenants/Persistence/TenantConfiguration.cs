@@ -24,8 +24,8 @@ internal sealed class TenantConfiguration : IEntityTypeConfiguration<Tenant>
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(
-                status => status == TenantStatus.Active ? "active" : "suspended",
-                value => value == "active" ? TenantStatus.Active : TenantStatus.Suspended);
+                status => status == TenantStatus.Active ? TenantStatusNames.Active : TenantStatusNames.Suspended,
+                value => value == TenantStatusNames.Active ? TenantStatus.Active : TenantStatus.Suspended);
 
         builder.Property(t => t.Locale).HasColumnName("locale").HasMaxLength(Tenant.LocaleMaxLength);
         builder.Property(t => t.TimeZone).HasColumnName("time_zone").HasMaxLength(Tenant.TimeZoneMaxLength);
