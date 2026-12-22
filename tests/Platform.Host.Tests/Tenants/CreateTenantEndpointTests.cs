@@ -104,6 +104,8 @@ public sealed class CreateTenantEndpointTests(PlatformApi api) : IClassFixture<P
         { "name", null, ValidationErrorCodes.Required },
         { "name", "   ", ValidationErrorCodes.Required },
         { "name", new string('a', 201), ValidationErrorCodes.MaxLength },
+        { "name", "Ac\0me", ValidationErrorCodes.InvalidFormat },
+        { "name", "Ac\nme", ValidationErrorCodes.InvalidFormat },
         { "locale", null, ValidationErrorCodes.Required },
         { "locale", "fr", ValidationErrorCodes.Invalid },
         { "timeZone", null, ValidationErrorCodes.Required },
@@ -132,6 +134,7 @@ public sealed class CreateTenantEndpointTests(PlatformApi api) : IClassFixture<P
         var problem = await AssertProblemAsync(response, HttpStatusCode.BadRequest, GeneralErrorCodes.Validation);
         var expected = new JsonObject { [field] = new JsonArray(code) };
         Assert.Equal(expected.ToJsonString(), problem["errors"]!.ToJsonString());
+        Assert.DoesNotContain("invalid", api.Keycloak.Creations);
     }
 
     [Fact]

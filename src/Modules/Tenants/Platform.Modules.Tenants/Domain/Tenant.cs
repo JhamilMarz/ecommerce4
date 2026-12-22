@@ -44,10 +44,20 @@ internal sealed partial class Tenant
     /// <summary>True for the languages of ADR-0008.</summary>
     public static bool IsSupportedLocale(string? locale) => locale is "es" or "en";
 
-    /// <summary>True for an IANA time zone id, written exactly as in the time zone data of the server.</summary>
+    /// <summary>
+    /// True for a name without control characters; PostgreSQL text cannot even hold the null character. Length and
+    /// emptiness are separate rules.
+    /// </summary>
+    public static bool HasNoControlCharacters(string name) => !name.Any(char.IsControl);
+
+    /// <summary>
+    /// True for an IANA time zone id, written exactly as in the time zone data of the server. The pseudo zones that
+    /// some servers have there (<c>localtime</c>, <c>posix/...</c>) are not IANA ids.
+    /// </summary>
     public static bool IsValidTimeZone(string? timeZone) =>
         timeZone is { Length: <= TimeZoneMaxLength }
         && TimeZonePattern().IsMatch(timeZone)
+        && !IsPseudoTimeZone(timeZone)
         && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var found)
         && found.HasIanaId
         && found.Id == timeZone;
@@ -79,6 +89,7 @@ internal sealed partial class Tenant
 
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Require(name.Length <= NameMaxLength, "The tenant name is too long.", nameof(name));
+        Require(HasNoControlCharacters(name), "The tenant name has control characters.", nameof(name));
 
         var tenant = new Tenant
         {
@@ -117,6 +128,11 @@ internal sealed partial class Tenant
             throw new ArgumentException(message, parameter);
         }
     }
+
+    private static bool IsPseudoTimeZone(string timeZone) =>
+        timeZone is "localtime" or "posixrules"
+        || timeZone.StartsWith("posix/", StringComparison.Ordinal)
+        || timeZone.StartsWith("right/", StringComparison.Ordinal);
 
     // .NET looks an id up as a file path, so it also finds "America//La_Paz".
     [GeneratedRegex(@"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\z", RegexOptions.CultureInvariant)]

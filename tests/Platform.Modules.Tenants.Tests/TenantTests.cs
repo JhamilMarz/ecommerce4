@@ -59,6 +59,14 @@ public sealed class TenantTests
     public void Create_TooLongName_Throws() =>
         Assert.Throws<ArgumentException>(() => Create(name: new string('a', Tenant.NameMaxLength + 1)));
 
+    [Theory]
+    [InlineData("Ac\0me")]
+    [InlineData("Ac\nme")]
+    [InlineData("Ac\u007fme")]
+    [InlineData("Ac\u0085me")]
+    public void Create_ControlCharacterInName_Throws(string name) =>
+        Assert.Throws<ArgumentException>(() => Create(name: name));
+
     [Fact]
     public void ChangeSettings_ValidValues_ReplacesThem()
     {
@@ -99,6 +107,9 @@ public sealed class TenantTests
     [InlineData("America//La_Paz", false)]
     [InlineData("america/la_paz", false)]
     [InlineData("posix/America/La_Paz", false)]
+    [InlineData("right/America/La_Paz", false)]
+    [InlineData("localtime", false)]
+    [InlineData("posixrules", false)]
     [InlineData("../zoneinfo/America/La_Paz", false)]
     [InlineData("", false)]
     [InlineData(null, false)]

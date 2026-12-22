@@ -68,7 +68,7 @@
     {"id": "C-017", "file": "changes/C-017-tenant-migrator-timeouts.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-018", "file": "changes/C-018-exception-logging-gaps.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-019", "file": "changes/C-019-slow-request-ids.md", "status": "done", "depends_on": ["E04-T013"]},
-    {"id": "C-020", "file": "changes/C-020-tenant-input-validation.md", "status": "todo", "depends_on": ["E04-T013"]},
+    {"id": "C-020", "file": "changes/C-020-tenant-input-validation.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-021", "file": "changes/C-021-tenant-status-concurrency.md", "status": "todo", "depends_on": ["E04-T013"]},
     {"id": "C-022", "file": "changes/C-022-outdated-pins.md", "status": "todo", "depends_on": ["E04-T013"]},
     {"id": "C-023", "file": "changes/C-023-building-block-test-gaps.md", "status": "todo", "depends_on": ["E04-T013"]},
