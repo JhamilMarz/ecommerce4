@@ -34,8 +34,15 @@ def _line_count(path: Path) -> int:
         return sum(1 for _ in file)
 
 
+def _has_unclosed_fence(path: Path) -> bool:
+    # A fence line starts (after spaces) with three backticks; an odd count means one is missing or joined to code.
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fences = sum(1 for line in text.splitlines() if line.lstrip(" ").startswith("```"))
+    return fences % 2 == 1
+
+
 def check_context(root: Path) -> tuple[bool, list[str]]:
-    """Fail when CLAUDE.md files or the task files of todo tasks exceed their line limits."""
+    """Fail when CLAUDE.md or todo task files exceed their line limits, or a CLAUDE.md has an unclosed fence."""
     candidates: list[tuple[Path, int]] = []
     if (root / "CLAUDE.md").is_file():
         candidates.append((root / "CLAUDE.md", ROOT_CLAUDE_MAX_LINES))
@@ -50,9 +57,12 @@ def check_context(root: Path) -> tuple[bool, list[str]]:
                 candidates.append((path, TASK_MAX_LINES))
     findings = []
     for path, maximum in candidates:
+        name = path.relative_to(root).as_posix()
         count = _line_count(path)
         if count > maximum:
-            findings.append(f"{path.relative_to(root).as_posix()}: {count} lines, maximum {maximum}")
+            findings.append(f"{name}: {count} lines, maximum {maximum}")
+        if path.name == "CLAUDE.md" and _has_unclosed_fence(path):
+            findings.append(f"{name}: unclosed code fence (odd count of lines starting with ```)")
     return not findings, findings
 
 

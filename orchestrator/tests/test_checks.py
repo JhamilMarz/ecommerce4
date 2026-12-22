@@ -53,6 +53,24 @@ class ContextTests(ChecksTestCase):
             checks.check_context(self.root),
         )
 
+    def test_should_pass_when_code_fences_are_balanced(self):
+        self.write("CLAUDE.md", "text\n```\ncode\n```\n  ```csharp\n  x\n  ```\n")
+        self.assertEqual((True, []), checks.check_context(self.root))
+
+    def test_should_name_file_when_code_fence_is_unclosed(self):
+        self.write("src/A/CLAUDE.md", "text\n```\ncode\n")
+        self.assertEqual(
+            (False, ["src/A/CLAUDE.md: unclosed code fence (odd count of lines starting with ```)"]),
+            checks.check_context(self.root),
+        )
+
+    def test_should_fail_when_closing_fence_is_joined_to_code_line(self):
+        self.write("CLAUDE.md", "text\n```\ncode\nvar x = 1;```\n")
+        self.assertEqual(
+            (False, ["CLAUDE.md: unclosed code fence (odd count of lines starting with ```)"]),
+            checks.check_context(self.root),
+        )
+
     def test_should_check_only_todo_tasks_when_task_is_too_long(self):
         self.write("backlog/index.json", json.dumps({"tasks": [
             {"id": "A", "file": "a.md", "status": "todo"},
