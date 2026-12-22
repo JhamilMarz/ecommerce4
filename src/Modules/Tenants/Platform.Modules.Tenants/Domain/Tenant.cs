@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Platform.MultiTenancy;
 
 namespace Platform.Modules.Tenants.Domain;
@@ -6,13 +7,14 @@ namespace Platform.Modules.Tenants.Domain;
 /// A tenant of the platform. A broken rule is a bug and throws <see cref="ArgumentException"/>: validators reject
 /// bad input before it gets here.
 /// </summary>
-internal sealed class Tenant
+internal sealed partial class Tenant
 {
     public const int KeyMaxLength = 30;
     public const int NameMaxLength = 200;
     public const int LocaleMaxLength = 35;
     public const int TimeZoneMaxLength = 64;
     public const int CurrencyLength = 3;
+    public const string DefaultReferenceCurrency = "USD";
 
     // For EF Core.
     private Tenant()
@@ -39,6 +41,21 @@ internal sealed class Tenant
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>True for the languages of ADR-0008.</summary>
+    public static bool IsSupportedLocale(string? locale) => locale is "es" or "en";
+
+    /// <summary>True for an IANA time zone id, written exactly as in the time zone data of the server.</summary>
+    public static bool IsValidTimeZone(string? timeZone) =>
+        timeZone is { Length: <= TimeZoneMaxLength }
+        && TimeZonePattern().IsMatch(timeZone)
+        && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var found)
+        && found.HasIanaId
+        && found.Id == timeZone;
+
+    /// <summary>True for three capital letters, the format of ISO 4217; the catalog is not checked.</summary>
+    public static bool IsValidCurrency(string? currency) =>
+        currency is { Length: CurrencyLength } && currency.All(char.IsAsciiLetterUpper);
+
     /// <summary>Creates an active tenant.</summary>
     public static Tenant Create(
         Guid id,
@@ -60,7 +77,8 @@ internal sealed class Tenant
             throw new ArgumentException("The tenant key must match [a-z0-9_]{3,30}.", nameof(key));
         }
 
-        RequireText(name, NameMaxLength, nameof(name));
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Require(name.Length <= NameMaxLength, "The tenant name is too long.", nameof(name));
 
         var tenant = new Tenant
         {
@@ -81,10 +99,10 @@ internal sealed class Tenant
     /// <summary>Replaces all settings; nothing changes when one of them is invalid.</summary>
     public void ChangeSettings(string locale, string timeZone, string localCurrency, string referenceCurrency)
     {
-        RequireText(locale, LocaleMaxLength, nameof(locale));
-        RequireText(timeZone, TimeZoneMaxLength, nameof(timeZone));
-        RequireCurrency(localCurrency, nameof(localCurrency));
-        RequireCurrency(referenceCurrency, nameof(referenceCurrency));
+        Require(IsSupportedLocale(locale), "The locale is not supported.", nameof(locale));
+        Require(IsValidTimeZone(timeZone), "The time zone must be an IANA id.", nameof(timeZone));
+        Require(IsValidCurrency(localCurrency), "The currency must be an ISO 4217 code.", nameof(localCurrency));
+        Require(IsValidCurrency(referenceCurrency), "The currency must be an ISO 4217 code.", nameof(referenceCurrency));
 
         Locale = locale;
         TimeZone = timeZone;
@@ -92,21 +110,15 @@ internal sealed class Tenant
         ReferenceCurrency = referenceCurrency;
     }
 
-    private static void RequireText(string value, int maxLength, string parameter)
+    private static void Require(bool condition, string message, string parameter)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value, parameter);
-        if (value.Length > maxLength)
+        if (!condition)
         {
-            throw new ArgumentException($"The value must have at most {maxLength} characters.", parameter);
+            throw new ArgumentException(message, parameter);
         }
     }
 
-    private static void RequireCurrency(string value, string parameter)
-    {
-        ArgumentNullException.ThrowIfNull(value, parameter);
-        if (value.Length != CurrencyLength || !value.All(char.IsAsciiLetterUpper))
-        {
-            throw new ArgumentException("The currency must be an ISO 4217 code.", parameter);
-        }
-    }
+    // .NET looks an id up as a file path, so it also finds "America//La_Paz".
+    [GeneratedRegex(@"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TimeZonePattern();
 }

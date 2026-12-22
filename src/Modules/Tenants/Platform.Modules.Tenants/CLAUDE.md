@@ -7,16 +7,19 @@ Tenant lifecycle (create, suspend) and settings (locale, time zone, local and re
 - Schema `tenants` in the `platform` database; table `tenants.tenants`.
 - Tenant id = Keycloak organization id, never generated here. The key never changes.
 - Contracts and events published or consumed: none yet.
-- Error codes: none yet (`Domain/TenantsErrors.cs` when the first one is needed).
+- Error codes (`Domain/TenantsErrors.cs`): `TENANT.KEY_TAKEN` (409).
 
 ## Domain
-`Domain/Tenant`: change it only through `Create`, `Suspend`, `Activate`, `ChangeSettings`. Broken rules throw `ArgumentException`; validate input before calling.
+`Domain/Tenant`: change it only through `Create`, `Suspend`, `Activate`, `ChangeSettings`. Broken rules throw `ArgumentException`; validators check input before with the same rules (`Tenant.IsValidTimeZone`, ...).
 
 ## Keycloak
 Features use `Organizations/ITenantOrganizations`, never HTTP. Settings `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) are required at startup.
 
 ## Golden slice
-none yet
+`Features/CreateTenant` (`POST /api/tenants`, platform admin). Copy with it:
+- `TenantsModule`: one validator line in `AddServices`, one `Map<Feature>()` in `MapEndpoints`.
+- Handler tests: `tests/Platform.Modules.Tenants.Tests/Features/CreateTenant` (`TenantsDatabase` fixture).
+- Endpoint tests: `tests/Platform.Host.Tests/Tenants` (`PlatformApi` fixture: real host, `FakeKeycloak`), with the table of invalid fields.
 
 ## Migrations
 After `dotnet tool restore`, from the repository root:

@@ -1,0 +1,92 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
+using Npgsql;
+using Platform.Testing;
+
+namespace Platform.Host.Tests;
+
+/// <summary>
+/// The real host with a migrated database and <see cref="FakeKeycloak"/>, for endpoint tests. Shared by the tests
+/// of one class (<c>IClassFixture</c>): each test uses its own tenant keys.
+/// </summary>
+public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
+{
+    private readonly HostFactory _factory = new();
+    private WebApplicationFactory<Program>? _host;
+    private NpgsqlDataSource? _database;
+
+    public FakeKeycloak Keycloak { get; } = new();
+
+    /// <summary>Database <c>platform</c>, to arrange and check rows with SQL.</summary>
+    public NpgsqlDataSource Database => _database!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var connectionString = await postgres.CreateDatabaseAsync(TestContext.Current.CancellationToken);
+        _database = NpgsqlDataSource.Create(connectionString);
+        _host = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Platform", connectionString);
+            builder.ConfigureTestServices(services => services.ConfigureAll<HttpClientFactoryOptions>(
+                options => options.HttpMessageHandlerBuilderActions.Add(
+                    handlers => handlers.PrimaryHandler = Keycloak)));
+        });
+
+        await WaitUntilReadyAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_host is not null)
+        {
+            await _host.DisposeAsync();
+        }
+
+        await _factory.DisposeAsync();
+        if (_database is not null)
+        {
+            await _database.DisposeAsync();
+        }
+
+        Keycloak.Dispose();
+    }
+
+    public HttpClient CreateAnonymousClient() => _host!.CreateClient();
+
+    public HttpClient CreatePlatformAdminClient() =>
+        CreateClient(_factory.Issuer.CreatePlatformAdminToken(Guid.NewGuid()));
+
+    public HttpClient CreateTenantUserClient() =>
+        CreateClient(_factory.Issuer.CreateTenantUserToken(Guid.NewGuid(), "acme", Guid.NewGuid()));
+
+    private HttpClient CreateClient(string token)
+    {
+        var client = _host!.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    // The host migrates the module schemas in the background.
+    private async Task WaitUntilReadyAsync()
+    {
+        using var client = CreateAnonymousClient();
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            using var response = await client.GetAsync(
+                new Uri("/health/ready", UriKind.Relative),
+                TestContext.Current.CancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "The host did not become ready.");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+    }
+}

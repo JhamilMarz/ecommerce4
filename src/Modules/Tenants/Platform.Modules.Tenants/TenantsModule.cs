@@ -1,7 +1,9 @@
+using FluentValidation;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Keycloak;
+using Platform.Modules.Tenants.Features.CreateTenant;
 using Platform.Modules.Tenants.Organizations;
 using Platform.Modules.Tenants.Persistence;
 using Platform.Persistence;
@@ -23,11 +25,11 @@ public sealed class TenantsModule : IModule
         services.AddKeycloakAdminClient<KeycloakTenantOrganizations>();
         services.AddTransient<ITenantOrganizations>(
             static provider => provider.GetRequiredService<KeycloakTenantOrganizations>());
+
+        // One line per validator; without it the pipeline skips the validation. Mediator registers the handlers.
+        services.AddScoped<IValidator<CreateTenantCommand>, CreateTenantValidator>();
     }
 
     /// <inheritdoc />
-    public void MapEndpoints(IEndpointRouteBuilder endpoints)
-    {
-        // No endpoints yet.
-    }
+    public void MapEndpoints(IEndpointRouteBuilder endpoints) => endpoints.MapCreateTenant();
 }

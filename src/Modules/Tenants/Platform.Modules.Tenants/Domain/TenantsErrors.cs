@@ -1,0 +1,9 @@
+using Platform.SharedKernel.Results;
+
+namespace Platform.Modules.Tenants.Domain;
+
+/// <summary>Expected failures of the module. Codes are a contract with clients: never rename or reuse one.</summary>
+internal static class TenantsErrors
+{
+    public static readonly Error KeyTaken = Error.Conflict("TENANT.KEY_TAKEN", "Tenant key already in use");
+}

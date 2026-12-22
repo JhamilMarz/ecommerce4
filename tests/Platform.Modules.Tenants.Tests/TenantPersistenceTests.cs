@@ -1,12 +1,9 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Platform.Modules.Tenants.Domain;
 using Platform.Modules.Tenants.Persistence;
 using Platform.Testing;
-
-[assembly: AssemblyFixture(typeof(PostgresFixture))]
 
 namespace Platform.Modules.Tenants.Tests;
 
@@ -18,7 +15,7 @@ public sealed class TenantPersistenceTests(PostgresFixture postgres)
     public async Task Migrate_EmptyDatabase_StoresAndReadsTenantWithUniqueKey()
     {
         var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
-        await using var services = Services(connectionString);
+        await using var services = TenantsDatabase.Services(connectionString);
         var tenant = TenantTests.Create();
         tenant.Suspend();
 
@@ -49,7 +46,7 @@ public sealed class TenantPersistenceTests(PostgresFixture postgres)
     public async Task Migrate_EmptyDatabase_CreatesExpectedColumns()
     {
         var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
-        await using var services = Services(connectionString);
+        await using var services = TenantsDatabase.Services(connectionString);
         await using var scope = services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<TenantsDbContext>().Database.MigrateAsync(Cancellation);
 
@@ -83,15 +80,5 @@ public sealed class TenantPersistenceTests(PostgresFixture postgres)
                 "time_zone character varying(64)",
             ],
             columns.Order(StringComparer.Ordinal));
-    }
-
-    private static ServiceProvider Services(string connectionString)
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Platform"] = connectionString })
-            .Build();
-        var services = new ServiceCollection();
-        new TenantsModule().AddServices(services, configuration);
-        return services.BuildServiceProvider();
     }
 }

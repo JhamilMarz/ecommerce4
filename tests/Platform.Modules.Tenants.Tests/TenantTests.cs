@@ -90,6 +90,21 @@ public sealed class TenantTests
         Assert.Equal("BOB", tenant.LocalCurrency);
     }
 
+    [Theory]
+    [InlineData("America/La_Paz", true)]
+    [InlineData("America/Argentina/Buenos_Aires", true)]
+    [InlineData("UTC", true)]
+    [InlineData("SA Western Standard Time", false)]
+    [InlineData("America/Nowhere", false)]
+    [InlineData("America//La_Paz", false)]
+    [InlineData("america/la_paz", false)]
+    [InlineData("posix/America/La_Paz", false)]
+    [InlineData("../zoneinfo/America/La_Paz", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsValidTimeZone_Value_AcceptsOnlyIanaIds(string? timeZone, bool expected) =>
+        Assert.Equal(expected, Tenant.IsValidTimeZone(timeZone));
+
     internal static Tenant Create(
         Guid? id = null,
         string key = "acme",

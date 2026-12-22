@@ -6,11 +6,14 @@ namespace Platform.Modules.Tenants.Persistence;
 
 internal sealed class TenantConfiguration : IEntityTypeConfiguration<Tenant>
 {
+    public const string PrimaryKeyName = "pk_tenants";
+    public const string KeyIndexName = "ix_tenants_key";
+
     public void Configure(EntityTypeBuilder<Tenant> builder)
     {
         builder.ToTable("tenants");
-        builder.HasKey(t => t.Id).HasName("pk_tenants");
-        builder.HasIndex(t => t.Key).IsUnique().HasDatabaseName("ix_tenants_key");
+        builder.HasKey(t => t.Id).HasName(PrimaryKeyName);
+        builder.HasIndex(t => t.Key).IsUnique().HasDatabaseName(KeyIndexName);
 
         builder.Property(t => t.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(t => t.Key).HasColumnName("key").HasMaxLength(Tenant.KeyMaxLength);
