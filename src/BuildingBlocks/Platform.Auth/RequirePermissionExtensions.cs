@@ -17,9 +17,11 @@ public static class RequirePermissionExtensions
         ArgumentNullException.ThrowIfNull(builder);
         PermissionName.ThrowIfInvalid(permission, nameof(permission));
 
-        return builder.RequireAuthorization(policy => policy
-            .RequireAuthenticatedUser()
-            .AddRequirements(new PermissionRequirement(permission)));
+        return builder
+            .RequireAuthorization(policy => policy
+                .RequireAuthenticatedUser()
+                .AddRequirements(new PermissionRequirement(permission)))
+            .WithMetadata(AccessDeclarationMetadata.Instance);
     }
 
     /// <summary>Requires the caller to be a platform admin (realm role <c>platform-admin</c>); others get 403.</summary>
@@ -28,9 +30,11 @@ public static class RequirePermissionExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        return builder.RequireAuthorization(policy => policy
-            .RequireAuthenticatedUser()
-            .AddRequirements(PlatformAdminRequirement.Instance));
+        return builder
+            .RequireAuthorization(policy => policy
+                .RequireAuthenticatedUser()
+                .AddRequirements(PlatformAdminRequirement.Instance))
+            .WithMetadata(AccessDeclarationMetadata.Instance);
     }
 }
 

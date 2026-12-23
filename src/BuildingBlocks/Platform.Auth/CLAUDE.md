@@ -31,7 +31,7 @@ Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw 
 Inject `IPermissionChecker` (scoped): `HasPermissionAsync("x.y.z", ct)`; bad name → `ArgumentException`; false for no tenant/roles/unknown role.
 - Host registers `IPermissionSource` (tenant id → role id → permissions); missing → `InvalidOperationException` at first check.
 - Cached per tenant (`HybridCache`, memory, failures not cached); `Platform:Auth:PermissionCacheTtl` default `00:05:00`, > 0.
-- `.RequirePermission("x.y.z")` / `.RequirePlatformAdmin()` on endpoints and groups; several calls = all required; bad name → `ArgumentException` at map time. Platform admin is denied (403) on `RequirePermission`; tenant users on `RequirePlatformAdmin`.
+- `.RequirePermission("x.y.z")` / `.RequirePlatformAdmin()` on endpoints and groups; several calls = all required; bad name → `ArgumentException` at map time. Platform admin is denied (403) on `RequirePermission`; tenant users on `RequirePlatformAdmin`. Every host endpoint calls one of them, or is listed with a reason in `tests/Platform.Host.Tests/EndpointAccessTests.cs`.
 
 ## Not here
 - Service tokens (E09), realm setup (`deploy/keycloak/platform-realm.json`). Logging tokens or claim values: never.
