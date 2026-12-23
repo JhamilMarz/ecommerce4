@@ -111,6 +111,7 @@ class RunTests(unittest.TestCase):
         self.prompts = []
         self.review_prompts = []
         self.efforts = []
+        self.models = []
         self.gate_runs = 0
         self.write("src/old.txt", "old")
         self.write("other.txt", "other")
@@ -146,6 +147,7 @@ class RunTests(unittest.TestCase):
 
         def agent(task, prompt):
             self.efforts.append(task.effort)
+            self.models.append(task.model)
             self.prompts.append(prompt)
             return next(actions)() or AgentResult(True, NO_FINDINGS)
 
@@ -240,16 +242,36 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.gate_runs, 1)
         self.assertEqual(self.statuses(), ["done", "todo"])
 
-    def test_should_raise_effort_when_implementer_retries(self):
-        _, output = self.run_main(self.edits(), [RED] * 3)
-        self.assertEqual(self.efforts, ["medium", "high", "high"])
-        self.assertIn("X-1: attempt 1 of 3 (claude-haiku-5-5, effort medium)", output)
-        self.assertIn("X-1: attempt 2 of 3 (claude-haiku-5-5, effort high)", output)
+    def implementer_lines(self):
+        return [(line["model"], line["effort"]) for line in self.metrics() if line["role"] == "implementer"]
 
-    def test_should_not_count_review_only_attempt_when_raising_effort(self):
+    def test_should_retry_haiku_task_with_sonnet_when_gate_fails(self):
+        _, output = self.run_main(self.edits(), [RED] * 3)
+        self.assertEqual(self.models, ["haiku", "sonnet", "sonnet"])
+        self.assertEqual(self.efforts, ["medium", "medium", "high"])
+        self.assertIn("X-1: attempt 1 of 3 (claude-haiku-5-5, effort medium)", output)
+        self.assertIn("X-1: attempt 2 of 3 (claude-sonnet-5-6, effort medium)", output)
+        self.assertIn("X-1: attempt 3 of 3 (claude-sonnet-5-6, effort high)", output)
+
+    def test_should_retry_haiku_task_with_sonnet_when_review_rejects(self):
+        code, _ = self.run_main([self.metered(), self.metered("src/b.txt")], [GREEN] * 2, [REJECTED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.models, ["haiku", "sonnet"])
+        expected = [("claude-haiku-5-5", "medium"), ("claude-sonnet-5-6", "medium")]
+        self.assertEqual(self.implementer_lines(), expected)
+
+    def test_should_keep_model_when_task_is_not_haiku(self):
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("model: haiku", "model: sonnet"))
+        self.commit()
+        self.run_main(self.edits(), [RED] * 3)
+        self.assertEqual(self.models, ["sonnet"] * 3)
+        self.assertEqual(self.efforts, ["medium", "high", "high"])
+
+    def test_should_not_count_review_only_attempt_when_changing_model(self):
         code, output = self.run_main(self.edits()[:2], [GREEN] * 2, ["unreadable", REJECTED, APPROVED])
         self.assertEqual(code, 0)
-        self.assertEqual(self.efforts, ["medium", "high"])
+        self.assertEqual(self.models, ["haiku", "sonnet"])
+        self.assertEqual(self.efforts, ["medium", "medium"])
         self.assertIn("X-1: attempt 2 of 3 (claude-sonnet-5-6, effort high)", output)
 
     def test_should_block_task_when_every_answer_is_invalid(self):
@@ -808,6 +830,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Step: review\n\n~~~\n- src/new.txt: wrong text", self.prompts[0])
         self.assertEqual(self.git("show", "HEAD:src/new.txt"), "fixed")
+
+    def test_should_use_sonnet_from_first_implementer_run_when_haiku_task_is_resumed(self):
+        self.block()
+        self.models.clear()
+        self.efforts.clear()
+        actions = [self.metered("src/a.txt"), self.metered("src/b.txt")]
+        code, output = self.resume(actions, [RED, RED, GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.models, ["sonnet", "sonnet"])
+        self.assertEqual(self.efforts, ["medium", "high"])
+        self.assertIn("X-1: attempt 2 of 3 (claude-sonnet-5-6, effort medium)", output)
+        resumed = [line for line in self.implementer_lines()][-2:]
+        self.assertEqual(resumed, [("claude-sonnet-5-6", "medium"), ("claude-sonnet-5-6", "high")])
 
     def test_should_block_again_and_keep_answer_when_resumed_task_fails(self):
         self.block()

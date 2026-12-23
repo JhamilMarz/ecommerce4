@@ -89,7 +89,7 @@ Statuses: `todo`, `doing`, `approval`, `done`, `blocked`.
 ```
 loop: pick first `todo` task whose depends_on are all `done`
   status = doing
-  implementer: new `claude -p` process (fresh context), model from task, effort by role,
+  implementer: new `claude -p` process (fresh context), model from task (a haiku retry: sonnet), effort by role,
                prompt = task file + agent rules, limited --allowedTools, turn and spend caps
   paths: changes only in Allowed paths (index.json and inbox.jsonl included), else fail
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
@@ -128,6 +128,8 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 
 - Implementer effort: task `effort:` if set, else `high` when `triage: true`, else the table.
 - Each implementer retry runs one level higher than the previous run, up to the cap; an effort already above the cap stays.
+- A `haiku` task runs on Haiku only once. Every later implementer run, and the first one after `--resume`, uses `sonnet`: it starts at the `sonnet` default (`high` for triage) and goes up one level per retry to its cap; a higher `effort:` of the task stays. `sonnet` and `opus` tasks keep their model.
+- Use `haiku` only when the task already describes the solution and touches few files; never for authentication, permissions, tenant isolation, concurrency, migrations or the orchestrator.
 - Reviewer: always `sonnet`, effort `high`, also in a review-only retry.
 - Commands pass the pinned id, never the alias. A new version is a change to `MODEL_IDS`.
 - Caps per agent run: implementer 80 turns and 4 USD, reviewer 25 turns and 1 USD. The USD value is the client's estimate at list price, not the subscription quota.

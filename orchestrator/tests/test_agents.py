@@ -169,6 +169,35 @@ class EffortTests(unittest.TestCase):
                 self.assertEqual([agents.implementer_effort(case, retry) for retry in range(3)], expected)
 
 
+class ImplementerTaskTests(unittest.TestCase):
+    def runs(self, case, resumed=False):
+        tasks = [agents.implementer_task(case, runs, resumed) for runs in range(3)]
+        return [(item.model, item.effort) for item in tasks]
+
+    def test_should_change_haiku_to_sonnet_after_first_run(self):
+        cases = (
+            (task("haiku"), "medium", ["medium", "high"]),
+            (task("haiku", "low"), "low", ["medium", "high"]),
+            (task("haiku", "high"), "high", ["high", "high"]),
+            (task("haiku", "xhigh"), "xhigh", ["xhigh", "xhigh"]),
+            (task("haiku", triage=True), "high", ["high", "high"]),
+        )
+        for case, first, later in cases:
+            with self.subTest(effort=case.effort, triage=case.triage):
+                expected = [("haiku", first), *(("sonnet", effort) for effort in later)]
+                self.assertEqual(self.runs(case), expected)
+
+    def test_should_use_sonnet_from_first_run_when_haiku_task_is_resumed(self):
+        expected = [("sonnet", "medium"), ("sonnet", "high"), ("sonnet", "high")]
+        self.assertEqual(self.runs(task("haiku"), resumed=True), expected)
+
+    def test_should_keep_model_and_effort_steps_when_task_is_not_haiku(self):
+        for model, efforts in (("sonnet", ["medium", "high", "high"]), ("opus", ["high", "xhigh", "xhigh"])):
+            for resumed in (False, True):
+                with self.subTest(model, resumed=resumed):
+                    self.assertEqual(self.runs(task(model), resumed), [(model, effort) for effort in efforts])
+
+
 class CommandTests(unittest.TestCase):
     def test_should_ask_for_json_output_when_building_commands(self):
         self.assertEqual(option(agents.build_command("sonnet", "high"), "--output-format"), "json")

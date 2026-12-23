@@ -441,13 +441,14 @@ def complete(
     failure = None
     report = resumed or ""
     review_only = False
-    runs = 0  # Of the implementer; a review-only attempt does not raise its effort.
+    runs = 0  # Of the implementer; a review-only attempt does not raise its model or effort.
     for attempt in range(1, MAX_ATTEMPTS + 1):
         check_only = resumed is not None and attempt == 1
         if review_only:
             model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
         else:
-            model, effort = task.model, agents.implementer_effort(task, runs)
+            current = agents.implementer_task(task, runs, resumed is not None)
+            model, effort = current.model, current.effort
         label = "no implementer" if check_only else f"{agents.MODEL_IDS[model]}, effort {effort}"
         print(f"{task.id}: attempt {attempt} of {MAX_ATTEMPTS} ({label})", flush=True)
         if check_only:
@@ -457,8 +458,7 @@ def complete(
         elif not review_only:
             previous, before = failure, full_diff(root)
             runs += 1
-            # The agent reads the effort from the task.
-            current = dataclasses.replace(task, effort=effort)
+            # The agent reads the model and the effort from the task.
             implementer = _metered(agent, "implementer", current, attempt, model, effort, records, findings)
             problem, answer = _implement(current, implementer, feedback, head, root, attempt)
             if problem:

@@ -1,5 +1,6 @@
 """Start Claude Code agents as separate processes with limited permissions."""
 
+import dataclasses
 import json
 import os
 import re
@@ -173,6 +174,23 @@ def implementer_effort(task: Task, retry: int = 0) -> str:
     # A task that already starts above the cap keeps its effort.
     cap = max(start, EFFORTS.index("xhigh" if task.model == "opus" else "high"))
     return EFFORTS[min(start + retry, cap)]
+
+
+def implementer_task(task: Task, runs: int, resumed: bool) -> Task:
+    """Return the task with the model and effort of its next implementer run, after `runs` earlier ones.
+
+    A failure must not depend on the same small model: once a Haiku task failed (a retry or a resume),
+    Sonnet runs it.
+    """
+    retry = runs
+    if task.model == "haiku" and (runs or resumed):
+        # Sonnet starts at its own default; only a higher effort of the task counts.
+        default = implementer_effort(dataclasses.replace(task, model="sonnet", effort=None))
+        effort = max(default, task.effort or default, key=EFFORTS.index)
+        task = dataclasses.replace(task, model="sonnet", effort=effort)
+        # Without a resume, the first of the earlier runs was the one of Haiku.
+        retry = runs if resumed else runs - 1
+    return dataclasses.replace(task, effort=implementer_effort(task, retry))
 
 
 def _base_command(
