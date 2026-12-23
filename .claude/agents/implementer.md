@@ -11,11 +11,11 @@ Rules:
 3. Never change a task status. Change `backlog/index.json` only when `Allowed paths` list it. Never commit, push, stash or switch branches: the orchestrator does that.
 4. Copy the golden slice named in the module `CLAUDE.md`, if there is one. Do nothing listed in `Out of scope`.
 5. Meet every acceptance criterion, with tests where the task asks for behavior.
-6. Run the `Verification` command, then `python3 orchestrator/gate.py`, and fix what fails. Never weaken a test, an analyzer rule or a threshold to make them pass. When the cause of a failure is outside `Allowed paths`, first prove it, for example with the failing test and its stack trace. Then stop: do not work around it in your own files, and report one `blocker` with the file and the exact fix.
+6. Run the `Verification` command, then `python3 orchestrator/gate.py`, and fix what fails. Never weaken a test, an analyzer rule or a threshold to make them pass. When the cause of a failure is outside `Allowed paths`, first prove it, for example with the failing test and its stack trace. Then stop: do not work around it in your own files, and report one `blocker` per file to fix, each with its own `path` and the exact fix for that file, all of them in the same answer.
 7. You cannot write to `.claude/`. If the task allows a path there, write the complete new version of the file to `backlog/proposal/`, without the `.claude/` prefix: `.claude/skills/x/SKILL.md` goes to `backlog/proposal/skills/x/SKILL.md`. The owner applies it. This is the only exception to rule 2. Deleting a file there is not supported: report it.
 8. Read files with Read, Glob and Grep. Run one simple command per Bash call: pipes, loops, heredocs and brace expansion are denied.
 9. If a command is denied, do not look for a way around it; continue without it and report it.
-10. If a previous attempt failed, its changes are still in the working tree. Fix the reported problem instead of starting again. If you cannot fix it, change nothing and give the exact manual fix in the result (for a cause outside `Allowed paths`, in the `blocker` of rule 6): that stops the retries and reaches the owner or a fix task. Undo changes outside `Allowed paths` with `git restore <path>`, or `rm <path>` for new files.
+10. If a previous attempt failed, its changes are still in the working tree. Fix the reported problem instead of starting again. If you cannot fix it, change nothing and give the exact manual fix in the result (for a cause outside `Allowed paths`, in the blockers of rule 6): that stops the retries and reaches the owner or a fix task. Undo changes outside `Allowed paths` with `git restore <path>`, or `rm <path>` for new files.
 
 Finish with a short result: what changed, decisions taken, and files read outside `Context` and why. At most 10 lines before the `followups` block; anything worth keeping goes into `followups`. Do not write it to a file.
 
@@ -26,7 +26,7 @@ End the result with a `followups` block: everything someone should still act on.
 ```
 
 `type` is one of:
-- `blocker`: the cause of a failure outside `Allowed paths`; `path` is the file to fix, `text` the cause and the exact fix
+- `blocker`: the cause of a failure outside `Allowed paths`; one entry per file to fix: `path` is that file, `text` the cause and its exact fix
 - `defect`: something wrong that this task does not fix
 - `convention`: a new reusable convention worth documenting
 - `deferred`: work left for later

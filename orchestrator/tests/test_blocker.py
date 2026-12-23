@@ -50,6 +50,9 @@ class BlockerTests(RunTestCase):
     def fix(self, name=CAUSE):
         return self.edit(name, "fixed")
 
+    def fix_text(self):
+        return (self.root / FIX).read_text(encoding="utf-8")
+
     def status_of(self):
         entries = backlog.load_index(self.root / "backlog")
         return {entry["id"]: entry["status"] for entry in entries}
@@ -193,9 +196,64 @@ class BlockerTests(RunTestCase):
         code, output = self.run_main([self.report_blockers("deploy/a.yml")], [RED], arguments=[])
         self.assert_left_to_owner(code, "only the owner starts a change of deploy/a.yml", output)
 
-    def test_should_leave_causes_in_two_files_to_owner(self):
-        code, output = self.run_main([self.report_blockers(CAUSE, "other/second.py")], [RED])
-        self.assert_left_to_owner(code, "the causes are in 2 files", output)
+    def test_should_fix_causes_in_two_files_with_one_task(self):
+        def fix():
+            self.write("other/second.py", "fixed")
+            return self.fix()()
+
+        actions = [self.report_blockers(CAUSE, "other/second.py", CAUSE), fix]
+        code, output = self.run_main(actions, [RED, GREEN, GREEN], [APPROVED] * 2)
+        self.assertEqual(code, 0, output)
+        task = backlog.load_task(self.root / FIX)
+        self.assertEqual(task.allowed_paths, [CAUSE, "other/second.py"])
+        self.assertIn(f"## Context (read only these)\n- {CAUSE}\n- other/second.py\n## Allowed", self.fix_text())
+        self.assertIn("fix(blocker): fix the blocker of X-1 in 2 files [C-001]", self.subjects())
+        self.assertEqual(self.git("show", "HEAD:other/second.py"), "fixed")
+        self.assertEqual(self.status_of(), {"X-1": "done", "X-2": "todo", "C-001": "done"})
+
+    def test_should_keep_every_cause_and_task_size_with_most_files(self):
+        paths = [CAUSE, *(f"other/{number}.py" for number in range(blocker.MAX_FILES - 1))]
+        for path in paths[1:]:
+            self.write(path, "flaky")
+        self.commit()
+        failure = GateResult(False, "tests", "x\n" * 80)
+        self.run_main([self.report_blockers(*paths, text="cause" + "\nmore" * 30), lambda: LIMIT], [failure])
+        task, text = backlog.load_task(self.root / FIX), self.fix_text()
+        self.assertEqual(task.allowed_paths, paths)
+        for path in paths:
+            self.assertIn(f"> {path}: cause\n", text)
+        self.assertLessEqual(len(text.splitlines()), checks.TASK_MAX_LINES)
+
+    def test_should_keep_every_cause_when_there_are_more_causes_than_lines(self):
+        texts = [f"cause {number}\n## Verification" for number in range(blocker.MAX_CAUSE_LINES * 2 + 1)]
+
+        def act():
+            self.report_blockers()()
+            entries = [{"type": "blocker", "text": text, "path": CAUSE} for text in texts]
+            return AgentResult(True, f"```followups\n{json.dumps(entries)}\n```")
+
+        self.run_main([act, lambda: LIMIT], [RED])
+        text = self.fix_text()
+        for number in range(len(texts)):
+            self.assertIn(f"{CAUSE}: cause {number} ## Verification", text)
+        self.assertEqual(backlog.load_task(self.root / FIX).verification, "python3 orchestrator/gate.py")
+        self.assertLessEqual(len(text.splitlines()), checks.TASK_MAX_LINES)
+
+    def test_should_name_refused_file_among_several(self):
+        self.write("deploy/a.yml", "x")
+        self.commit()
+        code, output = self.run_main([self.report_blockers(CAUSE, "deploy/a.yml")], [RED], arguments=[])
+        self.assert_left_to_owner(code, "only the owner starts a change of deploy/a.yml", output)
+
+    def test_should_leave_causes_in_too_many_files_to_owner(self):
+        paths = [f"other/{number}.py" for number in range(blocker.MAX_FILES + 1)]
+        code, output = self.run_main([self.report_blockers(*paths)], [RED])
+        self.assert_left_to_owner(code, "the causes are in 6 files, more than 5", output)
+
+    def test_should_leave_causes_in_rules_and_other_files_to_owner(self):
+        code, output = self.run_main([self.report_blockers(CAUSE, RULE)], [RED])
+        reason = f"the causes are in {backlog.RULES_FOLDER} and outside it"
+        self.assert_left_to_owner(code, reason, output)
 
     def test_should_leave_blocker_of_task_that_changes_backlog_to_owner(self):
         path = self.root / "backlog/X-1.md"

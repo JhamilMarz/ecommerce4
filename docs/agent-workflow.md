@@ -75,7 +75,7 @@ A task with `rules: true` in the front matter adds or fixes architecture rules. 
 ```
 | `source` | `type` | From |
 |---|---|---|
-| `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process`, `blocker` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`). `blocker`: the cause of a failure the task cannot fix; `path` names the file to fix, `text` the cause and the exact fix |
+| `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process`, `blocker` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`). `blocker`: the cause of a failure the task cannot fix, one entry per file to fix, all in the same answer; `path` names the file, `text` the cause and the exact fix |
 | `implementer` | `unparsed` | last 40 lines of an answer without a valid block |
 | `reviewer`, `security-reviewer` | `review-note` | `notes` of the review JSON |
 | `orchestrator` | `process` | each distinct permission denial of the task |
@@ -141,7 +141,7 @@ A second agent (role `security-reviewer`, rules in `.claude/agents/security-revi
 - `run.py` and `--resume` start no agent when a rules file of an agent is missing or cannot be used.
 
 ### Blocker fix
-A task that ends with a `blocker` in one file outside its paths does not wait for the owner (`orchestrator/blocker.py`):
+A task that ends with blockers in 1 to 5 files outside its paths (`MAX_FILES`) does not wait for the owner (`orchestrator/blocker.py`):
 ```
 set aside: changes + failure file of the task → commit in refs/orchestrator/<id>; the task is `blocked`
 register:  next free C-<nnn> task, committed on its own (`chore(backlog)`); the working tree is clean again
@@ -149,8 +149,8 @@ fix:       the new task runs like any other: implementer, gate, review, commit
 put back:  the changes return to the working tree, the reference is deleted
 continue:  like --resume, so the implementer runs only when the gate or the reviewer finds a problem
 ```
-- The fix task has `fixes: <id>` in the front matter, model `sonnet` and one allowed path: the file of the blocker. A file in `tests/Platform.Architecture.Tests/` gives a [rules task](#rules-task) for that folder. The text of the blocker and the gate output are quoted as data; lines that look like a secret are left out.
-- The owner fixes it, as for any `blocked` task, when the file is in `.claude/`, `orchestrator/`, `.github/`, `deploy/`, `docs/adr/` or `backlog/`, is a `CLAUDE.md` or a hidden file, or is not a regular file of the last commit; when it decides how the gate builds, analyzes or tests, in any folder (`BannedSymbols*.txt`, `global.json`, `*.props`, `*.targets`, `*.rsp`, `*.globalconfig`, `*.ruleset`, `*.runsettings`, `*.slnx`), because the fix could weaken the gate that then passes it; when the blockers name several files; when the task may change the index, the inbox or the metrics; when the task is itself a fix, or already had one in this run.
+- The fix task has `fixes: <id>` in the front matter, model `sonnet`, and the files of the blockers as `Context` and `Allowed paths`. Files in `tests/Platform.Architecture.Tests/` give a [rules task](#rules-task), with that folder as allowed path. The text of every blocker and the gate output are quoted as data; lines that look like a secret are left out. Long blockers are cut to keep the task file within its limit, but none is left out.
+- The owner fixes it, as for any `blocked` task, and the output says why, when one of the files (the output names it) is in `.claude/`, `orchestrator/`, `.github/`, `deploy/`, `docs/adr/` or `backlog/`, is a `CLAUDE.md` or a hidden file, or is not a regular file of the last commit; when it decides how the gate builds, analyzes or tests, in any folder (`BannedSymbols*.txt`, `global.json`, `*.props`, `*.targets`, `*.rsp`, `*.globalconfig`, `*.ruleset`, `*.runsettings`, `*.slnx`), because the fix could weaken the gate that then passes it; when the blockers name more than 5 files; when they name files in `tests/Platform.Architecture.Tests/` and outside it, because no task may change both; when the task may change the index, the inbox or the metrics; when the task is itself a fix, or already had one in this run.
 - The fix counts for `--max-tasks`, `--max-cost`, metrics and inbox like any other task. With `--once` it belongs to the task it unblocks. The first task gets no `blocked` metrics line while it is set aside.
 - Plan limit or stop during the fix: only the fix is undone. The next `run.py` finishes both tasks before it starts another one; `--resume <id>` of the first task does the same.
 - The fix fails: it is `blocked` with its changes in the working tree, and those of the first task stay in the reference. Solve it, `--resume` the fix, then the first task (or `run.py`).

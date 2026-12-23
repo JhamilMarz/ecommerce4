@@ -708,6 +708,11 @@ def _pause(task: Task, root: Path) -> None:
     backlog.set_status(task.id, "todo", root / "backlog")
 
 
+def _cause_paths(causes: tuple[Cause, ...]) -> list[str]:
+    """Return the files of the blockers, each once, in the order of their first report."""
+    return list(dict.fromkeys(cause.path for cause in causes))
+
+
 def _fix_refusal(task: Task, causes: tuple[Cause, ...], fixed: set[str], root: Path) -> str:
     """Return why the blocker of a task waits for the owner, or an empty string when a task may fix it."""
     if task.fixes:
@@ -717,10 +722,13 @@ def _fix_refusal(task: Task, causes: tuple[Cause, ...], fixed: set[str], root: P
     # Its changes would conflict with the new entry of the index.
     if any(backlog.is_allowed(name, task.allowed_paths, task.rules) for name in (INDEX, INBOX, METRICS)):
         return "it changes the backlog"
-    paths = {cause.path for cause in causes}
-    if len(paths) > 1:
-        return f"the causes are in {len(paths)} files"
-    return blocker.refusal(paths.pop(), functools.partial(_git, root))
+    paths = _cause_paths(causes)
+    if len(paths) > blocker.MAX_FILES:
+        return f"the causes are in {len(paths)} files, more than {blocker.MAX_FILES}"
+    if len({path.startswith(RULES_FOLDER) for path in paths}) > 1:
+        return f"the causes are in {RULES_FOLDER} and outside it, and no task may change both"
+    git = functools.partial(_git, root)
+    return next((reason for path in paths if (reason := blocker.refusal(path, git))), "")
 
 
 def _start_fix(task: Task, failure: Failure, fixed: set[str], root: Path) -> bool:
@@ -736,9 +744,9 @@ def _start_fix(task: Task, failure: Failure, fixed: set[str], root: Path) -> boo
     index = (root / INDEX).read_bytes()
     fix_id = backlog.next_change_id(directory)
     name = f"{backlog.CHANGES_EPIC}/{fix_id}-fix-blocker.md"
-    path = failure.causes[0].path
+    paths = _cause_paths(failure.causes)
     text = blocker.task_text(
-        fix_id, task.id, path, [cause.line for cause in failure.causes], f"{failure.step}\n{failure.output}"
+        fix_id, task.id, paths, [cause.line for cause in failure.causes], f"{failure.step}\n{failure.output}"
     )
     item = None
     try:
@@ -764,7 +772,7 @@ def _start_fix(task: Task, failure: Failure, fixed: set[str], root: Path) -> boo
     # Without its failure file, the working tree no longer counts as the complete changes of the task.
     (root / _failure_name(task.id)).unlink()
     _discard_changes(root)
-    print(f"{task.id}: its changes are set aside in {item.reference}, {fix_id} fixes {path} first", flush=True)
+    print(f"{task.id}: its changes are set aside in {item.reference}, {fix_id} fixes {', '.join(paths)} first", flush=True)
     return True
 
 
