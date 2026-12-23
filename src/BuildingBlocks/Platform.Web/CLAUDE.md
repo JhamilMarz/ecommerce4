@@ -11,7 +11,7 @@ builder.Services.AddRequiredDatabase("Platform");     // /health/ready = 503 wit
 builder.Services.AddModules(builder.Configuration, modules);
 builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped); // generated; the host calls it
 var app = builder.Build();
-app.UsePlatformWeb();                                 // middleware, /health/live, /health/ready
+app.UsePlatformWeb();                                 // middleware, no-store on all responses, /health/live, /health/ready
 app.UsePlatformAuth();                                // Platform.Auth: authentication + authorization
 app.MapModules();
 ```

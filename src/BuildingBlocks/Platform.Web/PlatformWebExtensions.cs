@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Platform.Web.Caching;
 using Platform.Web.ErrorLog;
 using Platform.Web.Health;
 using Platform.Web.Logging;
@@ -73,6 +74,9 @@ public static class PlatformWebExtensions
 
         // Must stay first: W3C activity (traceId) and Service log scope for everything after it.
         app.UseMiddleware<RequestContextMiddleware>();
+
+        // Before anything that writes a response: its header must win over theirs.
+        app.UseMiddleware<NoStoreMiddleware>();
 
         // Outside the exception handler: the final status is known.
         app.UseMiddleware<RequestLoggingMiddleware>();
