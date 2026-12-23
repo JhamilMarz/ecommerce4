@@ -1,19 +1,23 @@
 """Run backlog tasks with agents, one at a time. Design: docs/agent-workflow.md.
 
 Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID | --resume ID] [--max-tasks N] [--max-cost USD]
+       python3 orchestrator/run.py --stop [--now]
 """
 
 import argparse
+import contextlib
 import dataclasses
+import fcntl
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import IO, NamedTuple
 
 import agents
 import backlog
@@ -38,6 +42,11 @@ METRICS = "backlog/metrics.jsonl"
 REPORT_HEADING = "## Last answer of the implementer"
 
 LIMIT_EXIT_CODE = 2
+STOP_EXIT_CODE = 130  # An immediate stop; the same code a shell reports for Ctrl+C.
+
+# Locked while a run is active and holds its process id. It lives in the git directory: it is never committed
+# or removed by `git clean`, and agents cannot write there, so they cannot choose which process gets a signal.
+LOCK_NAME = "orchestrator.lock"
 
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
@@ -74,12 +83,78 @@ class Failure(NamedTuple):
     report: str = ""  # The last answer of the implementer; it often says what the owner must do.
 
 
+class StopNow(BaseException):
+    """The owner stopped the run at once; not an `Exception`, so that no handler on the way swallows it."""
+
+
+def _announce(message: str) -> None:
+    # A signal can arrive while the run prints, and a second write would raise inside the first one.
+    with contextlib.suppress(OSError, RuntimeError):
+        print(message, flush=True)
+
+
+class Stop:
+    """What the owner asked for; signal handlers set it while the run goes on.
+
+    An immediate stop raises `StopNow` only out of a call wrapped by `interruptible`: an agent, the gate or a question.
+    Anywhere else it is only remembered, so that a commit or an undo is never left half done.
+    """
+
+    def __init__(self) -> None:
+        self.after_task = False
+        self.now = False
+        self._interrupted = False
+        self._interruptible = False
+
+    def after_current_task(self, *_: object) -> None:
+        if not (self.after_task or self.now):
+            self.after_task = True
+            _announce("Stopping after the current task")
+
+    def at_once(self, *_: object) -> None:
+        # Only the first request raises: another one must not interrupt the cleanup.
+        if self.now:
+            return
+        self.now = True
+        _announce("Stopping at once")
+        if self._interruptible:
+            raise StopNow
+
+    def interrupt(self, *_: object) -> None:
+        """Handle Ctrl+C: the first one waits for the current task, the second one does not."""
+        if self._interrupted:
+            self.at_once()
+        else:
+            self._interrupted = True
+            self.after_task = True
+            _announce("Stopping after the current task; press Ctrl+C again to stop at once")
+
+    def interruptible(self, call: Callable) -> Callable:
+        def wrapped(*arguments):
+            self._interruptible = True
+            try:
+                if self.now:
+                    raise StopNow
+                return call(*arguments)
+            finally:
+                self._interruptible = False
+
+        return wrapped
+
+
 def _git(root: Path, *arguments: str, index: Path | None = None) -> str:
     """Run git, optionally with another index file than the one of the repository."""
     environment = os.environ | ({"GIT_INDEX_FILE": str(index)} if index else {})
     try:
         process = subprocess.run(
-            ["git", *arguments], cwd=root, env=environment, capture_output=True, encoding="utf-8", errors="replace"
+            ["git", *arguments],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            # Ctrl+C must not kill a commit or an undo half way.
+            start_new_session=True,
         )
     except OSError as error:
         raise OrchestratorError(f"cannot run git: {error}") from error
@@ -398,7 +473,7 @@ def _print_summary(root: Path) -> None:
 
 
 def _pause(task: Task, root: Path) -> None:
-    """Undo an attempt that the usage limit stopped, so that the task starts again from scratch."""
+    """Undo an attempt that the usage limit or the owner stopped, so that the task starts again from scratch."""
     _git(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
     _git(root, "clean", "--quiet", "-d", "--force")
     shutil.rmtree(root / PROPOSAL, ignore_errors=True)
@@ -419,7 +494,7 @@ def _run_task(
     records: list[dict] = []
     try:
         failure = complete(task, agent, reviewer, run_gate, root, findings, records, resumed)
-    except UsageLimitReached:
+    except (UsageLimitReached, StopNow):
         # A resumed task keeps its changes: they are the work of an earlier run.
         if resumed is None:
             _pause(task, root)
@@ -461,7 +536,7 @@ def _load_with_status(task_id: str, status: str, problem: str, root: Path) -> Ta
     return backlog.load_task(directory / entry["file"])
 
 
-def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path) -> int:
+def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, stop: Stop) -> int:
     """Check, review and commit the changes a blocked task left in the working tree, after the owner fixed the cause.
 
     The implementer runs only when the gate or the reviewer still finds a problem.
@@ -483,12 +558,17 @@ def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
     except BaseException as error:
         _restore(failure_file, content)
         backlog.set_status(task_id, "blocked", root / "backlog")
+        if isinstance(error, StopNow):
+            print(f"{task_id}: stopped, the changes are kept and the task is still blocked\n{totals.line()}")
+            return STOP_EXIT_CODE
         if not isinstance(error, UsageLimitReached):
             raise
         print(f"{task_id}: plan usage limit reached, the changes are kept and the task is still blocked")
         print(f"{error}\n{totals.line()}")
         return LIMIT_EXIT_CODE
     print(totals.line())
+    if stop.now:
+        return STOP_EXIT_CODE
     return 0 if succeeded else 1
 
 
@@ -531,17 +611,23 @@ def run(
     root: Path,
     dry_run: bool,
     once: bool,
-    max_tasks: int | None = None,
-    max_cost: float | None = None,
+    max_tasks: int | None,
+    max_cost: float | None,
+    stop: Stop,
 ) -> int:
     """Run ready tasks in order; stop at the first one that needs the owner and keep its changes.
 
-    Also stops after `max_tasks` committed tasks, and starts no task once the estimated spend reached `max_cost`.
+    Also stops after `max_tasks` committed tasks, and starts no task once the estimated spend reached `max_cost`
+    or the owner asked to stop.
     Exit code 2: the usage limit of the plan was hit; the attempt is undone and the task is `todo` again.
+    Exit code 130: the owner stopped at once; an unfinished attempt is undone in the same way.
     """
     succeeded = True
     totals = Totals()
     while succeeded:
+        if stop.after_task or stop.now:
+            print("Stopping: the owner asked for it")
+            break
         if not dry_run and max_tasks is not None and totals.tasks >= max_tasks:
             print(f"Stopping: {totals.tasks} tasks committed, the limit is {max_tasks}")
             break
@@ -568,21 +654,90 @@ def run(
             print(f"{task.id}: plan usage limit reached, the attempt was undone and the task is todo again")
             print(f"{limit}\n{totals.line()}")
             return LIMIT_EXIT_CODE
+        except StopNow:
+            print(f"{task.id}: stopped, the attempt was undone and the task is todo again\n{totals.line()}")
+            return STOP_EXIT_CODE
         if once:
             break
     _print_summary(root)
     print(totals.line())
+    if stop.now:
+        return STOP_EXIT_CODE
     return 0 if succeeded else 1
+
+
+def _lock_path(root: Path) -> Path:
+    return root / _git(root, "rev-parse", "--git-path", LOCK_NAME).strip()
+
+
+def _try_lock(file: IO[str]) -> bool:
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def _locked(root: Path) -> Iterator[None]:
+    """Be the only run of the repository; the system frees the lock when the process ends in any way."""
+    with _lock_path(root).open("a+", encoding="ascii") as file:
+        if not _try_lock(file):
+            raise OrchestratorError("another run is active in this repository; end it with `run.py --stop`")
+        file.truncate(0)
+        file.write(str(os.getpid()))
+        file.flush()
+        try:
+            yield
+        finally:
+            file.truncate(0)
+
+
+@contextlib.contextmanager
+def _signals(stop: Stop, ctrl_c: Callable[..., None]) -> Iterator[None]:
+    handlers = {signal.SIGINT: ctrl_c, signal.SIGUSR1: stop.after_current_task, signal.SIGTERM: stop.at_once}
+    previous = {number: signal.signal(number, handler) for number, handler in handlers.items()}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def request_stop(now: bool, root: Path) -> int:
+    """Signal the active run of the repository; a free lock means that there is none, whatever the file says."""
+    with _lock_path(root).open("a+", encoding="ascii") as file:
+        if _try_lock(file):
+            print("No run is active in this repository")
+            return 1
+        file.seek(0)
+        content = file.read().strip()
+    # 0 and negative numbers would signal whole process groups.
+    if not content.isdecimal() or int(content) == 0:
+        raise OrchestratorError("the active run has not written its process id yet, try again")
+    try:
+        os.kill(int(content), signal.SIGTERM if now else signal.SIGUSR1)
+    except OSError as error:
+        raise OrchestratorError(f"cannot signal the run (process {content}): {error}") from error
+    print(f"Asked the run (process {content}) to stop {'at once' if now else 'after the current task'}")
+    return 0
+
+
+def _run_gate() -> GateResult:
+    # In sessions of their own, the commands of the gate do not get the Ctrl+C that only asks to stop later.
+    return gate.run_gate(gate.run_in_own_session)
 
 
 def main(
     arguments: list[str] | None = None,
     agent: Agent = agents.run_implementer,
     reviewer: Agent = agents.run_reviewer,
-    run_gate: Gate = gate.run_gate,
+    run_gate: Gate = _run_gate,
     root: Path = REPOSITORY_ROOT,
     confirm: Callable[[str], bool] = _confirm,
+    release: Callable[[], None] = lambda: None,
 ) -> int:
+    """`release` frees what a run leaves behind; it is called only by the run that holds the lock."""
     parser = argparse.ArgumentParser(description="Run backlog tasks with agents, one at a time.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dry-run", action="store_true", help="print the next task and its prompt, call no agent")
@@ -591,28 +746,45 @@ def main(
     modes.add_argument(
         "--resume", metavar="ID", help="check, review and commit the changes a blocked task left in the working tree"
     )
+    modes.add_argument("--stop", action="store_true", help="ask the active run to stop after its current task")
+    parser.add_argument("--now", action="store_true", help="with --stop: stop at once and undo the current attempt")
     parser.add_argument("--max-tasks", type=int, metavar="N", help="stop after N committed tasks")
     parser.add_argument(
         "--max-cost", type=float, metavar="USD", help="start no new task once the estimated spend reached USD"
     )
     options = parser.parse_args(arguments)
+    if options.now and not options.stop:
+        parser.error("--now needs --stop")
+    stop = Stop()
+    limits = (options.max_tasks, options.max_cost)
     try:
-        if options.approve:
-            return approve(options.approve, run_gate, root, confirm)
-        if options.resume:
-            return resume(options.resume, agent, reviewer, run_gate, root)
-        return run(
-            agent, reviewer, run_gate, root, options.dry_run, options.once, options.max_tasks, options.max_cost
-        )
+        if options.stop:
+            return request_stop(options.now, root)
+        # A dry run changes nothing, so it also works while a run is active.
+        if options.dry_run:
+            return run(agent, reviewer, run_gate, root, True, options.once, *limits, stop)
+        # An approval is one task, so there is nothing to finish first: Ctrl+C stops it at once.
+        ctrl_c = stop.at_once if options.approve else stop.interrupt
+        # The handlers come first: whoever reads the process id from the lock may signal it right away.
+        with _signals(stop, ctrl_c), _locked(root):
+            try:
+                agent, reviewer, run_gate, confirm = map(stop.interruptible, (agent, reviewer, run_gate, confirm))
+                if options.approve:
+                    return approve(options.approve, run_gate, root, confirm)
+                if options.resume:
+                    return resume(options.resume, agent, reviewer, run_gate, root, stop)
+                return run(agent, reviewer, run_gate, root, False, options.once, *limits, stop)
+            finally:
+                release()
+    except StopNow:
+        # Only from an approval: `run` and `resume` handle it themselves.
+        print(f"Stopped; {options.approve} still needs approval, approve it again")
+        return STOP_EXIT_CODE
     except (OrchestratorError, backlog.BacklogError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
 
 if __name__ == "__main__":
-    try:
-        exit_code = main()
-    finally:
-        # The compiler server outlives the run; free its memory once no task builds anymore.
-        gate.stop_build_servers()
-    sys.exit(exit_code)
+    # The compiler server outlives the run; free its memory once no task builds anymore.
+    sys.exit(main(release=gate.stop_build_servers))

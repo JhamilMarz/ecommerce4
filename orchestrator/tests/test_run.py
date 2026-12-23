@@ -1,14 +1,21 @@
 import contextlib
 import io
 import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ORCHESTRATOR = str(Path(__file__).resolve().parents[1])
+sys.path.insert(0, ORCHESTRATOR)
 
+import agents
+import backlog
+import gate
 import run
 from agents import AgentResult
 from gate import GateResult
@@ -77,8 +84,11 @@ class RunTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "commit")
 
-    def run_main(self, actions=(), gates=(), reviews=(), arguments=("--once",), confirm=lambda _: False):
-        """Run with a fake agent that performs one action per attempt, a fake gate and a fake reviewer."""
+    def run_main(self, actions=(), gates=(), reviews=(), arguments=("--once",), confirm=lambda _: False, **options):
+        """Run with a fake agent that performs one action per attempt, a fake gate and a fake reviewer.
+
+        A gate or a review that is callable is called first, to do something while it "runs".
+        """
         actions, gates, reviews = iter(actions), iter(gates), iter(reviews)
 
         def agent(task, prompt):
@@ -88,16 +98,18 @@ class RunTests(unittest.TestCase):
 
         def run_gate():
             self.gate_runs += 1
-            return next(gates)
+            result = next(gates)
+            return result() if callable(result) else result
 
         def reviewer(_, prompt):
             self.review_prompts.append(prompt)
             answer = next(reviews)
+            answer = answer() if callable(answer) else answer
             return answer if isinstance(answer, AgentResult) else AgentResult(True, answer)
 
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = run.main(list(arguments), agent, reviewer, run_gate, self.root, confirm)
+            code = run.main(list(arguments), agent, reviewer, run_gate, self.root, confirm, **options)
         return code, output.getvalue()
 
     def edit(self, name="src/new.txt", text="new"):
@@ -699,6 +711,205 @@ class RunTests(unittest.TestCase):
         code, _ = self.run_main([self.edit()], [GREEN], [APPROVED])
         self.assertEqual(code, 0)
         self.assertEqual(self.statuses(), ["done"])
+
+    def format_index(self):
+        """Commit the index as `set_status` writes it, so that an undone attempt leaves a clean tree."""
+        backlog.set_status("X-1", "todo", self.root / "backlog")
+        self.commit()
+
+    def signalled(self, *signals, result=None, name="src/partial.txt"):
+        """Write a file and receive the signals while an agent, a gate or a reviewer runs."""
+
+        def act():
+            self.write(name, "partial")
+            for number in signals:
+                signal.raise_signal(number)
+            return result
+
+        return act
+
+    def assert_undone(self, code, output):
+        self.assertEqual(code, 130)
+        self.assertEqual(self.statuses(), ["todo", "todo"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertFalse((self.root / "src/partial.txt").exists())
+        self.assertFalse((self.root / "backlog/X-1.failure.md").exists())
+        self.assertIn("X-1: stopped, the attempt was undone", output)
+
+    def stop_command(self, *options):
+        """What another terminal would run."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = run.main(["--stop", *options], root=self.root, release=self.fail)
+        return code, output.getvalue()
+
+    def test_should_finish_task_and_start_no_other_when_stop_is_requested(self):
+        answers = []
+
+        def act():
+            self.write("src/new.txt", "new")
+            answers.append(self.stop_command())
+
+        code, output = self.run_main([act], [GREEN], [APPROVED], [])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertEqual(answers[0][0], 0)
+        self.assertIn("to stop after the current task", answers[0][1])
+        self.assertIn("Stopping: the owner asked for it", output)
+
+    def test_should_keep_exit_code_when_stopped_task_is_blocked(self):
+        actions = [self.signalled(signal.SIGUSR1, name="src/new.txt"), self.edit(text="partial")]
+        code, _ = self.run_main(actions, [RED] * 2, [], [])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+
+    def test_should_finish_task_when_ctrl_c_is_pressed_once(self):
+        actions = [self.signalled(signal.SIGINT, name="src/new.txt")]
+        code, output = self.run_main(actions, [GREEN], [APPROVED], [])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertIn("press Ctrl+C again to stop at once", output)
+
+    def test_should_undo_attempt_when_ctrl_c_is_pressed_twice_and_start_it_again(self):
+        self.format_index()
+        code, output = self.run_main([self.signalled(signal.SIGINT, signal.SIGINT)], arguments=[])
+        self.assert_undone(code, output)
+        code, _ = self.run_main([self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+
+    def test_should_undo_attempt_when_stopped_at_once_during_gate(self):
+        self.format_index()
+        gates = [self.signalled(signal.SIGTERM, result=GREEN)]
+        code, output = self.run_main([self.edit("src/partial.txt")], gates, arguments=[])
+        self.assert_undone(code, output)
+
+    def test_should_undo_attempt_when_stopped_at_once_during_review(self):
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("- src/**", "- src/**\n- .claude/**"))
+        self.format_index()
+
+        def act():
+            self.write("src/partial.txt", "partial")
+            self.write("backlog/proposal/a.md", "x")
+
+        code, output = self.run_main([act], [GREEN], [self.signalled(signal.SIGTERM, result=APPROVED)], [])
+        self.assert_undone(code, output)
+        self.assertFalse((self.root / "backlog/proposal").exists())
+
+    def test_should_keep_changes_when_resumed_task_is_stopped_at_once(self):
+        self.block()
+        report = self.report()
+        code, output = self.resume(gates=[GREEN], reviews=[self.signalled(signal.SIGTERM, name="src/new.txt")])
+        self.assertEqual(code, 130)
+        self.assertIn("the changes are kept", output)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertEqual(self.report(), report)
+        self.assertTrue((self.root / "src/new.txt").exists())
+
+    def test_should_finish_commit_when_stopped_at_once_during_it(self):
+        hook = self.root / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        group = "import os; open('.git/group', 'w').write(str(os.getpgrp()))"
+        hook.write_text(
+            f'#!/bin/sh\nkill -TERM {os.getpid()}\nsleep 0.3\nexec "{sys.executable}" -c "{group}"\n', encoding="utf-8"
+        )
+        hook.chmod(0o755)
+        code, output = self.run_main([self.edit()], [GREEN], [APPROVED], [])
+        self.assertEqual(code, 130)
+        self.assertIn("Stopping at once", output)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertEqual(self.git("log", "-1", "--format=%s").strip(), "feat(x): title of X-1 [X-1]")
+        # Git is in another session, so the Ctrl+C of the terminal does not reach it.
+        self.assertNotEqual((self.root / ".git/group").read_text(), str(os.getpgrp()))
+
+    def test_should_keep_waiting_for_approval_when_approval_is_stopped(self):
+        self.propose()
+        arguments = ["--approve", "X-1"]
+        gates = [self.signalled(signal.SIGINT, result=GREEN, name="src/new.txt")]
+        code, output = self.run_main(gates=gates, arguments=arguments, confirm=lambda _: True)
+        self.assertEqual(code, 130)
+        self.assertIn("still needs approval", output)
+        self.assertEqual(self.statuses(), ["approval", "todo"])
+        code, _ = self.run_main(gates=[GREEN], arguments=arguments, confirm=lambda _: True)
+        self.assertEqual(code, 0)
+
+    def test_should_say_so_when_there_is_no_run_to_stop(self):
+        # The file of a finished run, or of one that was killed, does not matter.
+        self.write(".git/orchestrator.lock", "1")
+        for options in ((), ("--now",)):
+            code, output = self.stop_command(*options)
+            self.assertEqual(code, 1)
+            self.assertIn("No run is active", output)
+
+    def test_should_refuse_now_without_stop(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            run.main(["--now"], root=self.root)
+
+    def test_should_refuse_second_run_in_same_repository(self):
+        second = []
+        released = []
+
+        def act():
+            self.write("src/new.txt", "new")
+            second.append(self.run_main(release=lambda: self.fail("a refused run released")))
+
+        code, _ = self.run_main([act], [GREEN], [APPROVED], release=lambda: released.append(True))
+        self.assertEqual(code, 0)
+        self.assertEqual(second[0][0], 1)
+        self.assertIn("another run is active", second[0][1])
+        self.assertEqual(released, [True])
+
+    def test_should_end_child_processes_of_agent_when_another_process_stops_at_once(self):
+        self.format_index()
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "marker"
+            stop = (
+                f"import sys, pathlib; sys.path.insert(0, {ORCHESTRATOR!r}); import run; "
+                f"run.main(['--stop', '--now'], root=pathlib.Path({str(self.root)!r}))"
+            )
+            command = self.process_with_child(marker, f"subprocess.run([sys.executable, '-c', {stop!r}])")
+
+            def act():
+                agents.run_process(command, "", self.root)
+                self.fail("the stop did not end the agent")
+
+            code, output = self.run_main([act], arguments=[])
+            self.assert_undone(code, output)
+            time.sleep(2)
+            self.assertFalse(marker.exists())
+
+    def test_should_end_child_processes_of_gate_when_ctrl_c_is_pressed_twice(self):
+        self.format_index()
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "marker"
+            send = "os.kill(os.getppid(), signal.SIGINT); time.sleep(0.3); "
+            command = self.process_with_child(marker, f"{send}{send}pass")
+
+            def check():
+                gate.run_in_own_session(command, self.root)
+                self.fail("the stop did not end the gate")
+
+            code, output = self.run_main([self.edit("src/partial.txt")], [check], arguments=[])
+            self.assert_undone(code, output)
+            time.sleep(2)
+            self.assertFalse(marker.exists())
+
+    def process_with_child(self, marker, then):
+        """A command that starts a child, which writes `marker` after a while, then runs `then` and waits."""
+        child = f"import time, pathlib; time.sleep(2); pathlib.Path({str(marker)!r}).touch()"
+        code = (
+            "import os, signal, subprocess, sys, time; "
+            f"subprocess.Popen([sys.executable, '-c', {child!r}]); {then}; time.sleep(60)"
+        )
+        return [sys.executable, "-c", code]
+
+    def test_should_leave_command_in_group_of_caller_only_when_gate_runs_by_hand(self):
+        command = [sys.executable, "-c", "import os; print(os.getpgrp())"]
+        own_group = f"{os.getpgrp()}\n"
+        self.assertEqual(gate.run_command(command, self.root), (0, own_group))
+        code, output = gate.run_in_own_session(command, self.root)
+        self.assertEqual(code, 0)
+        self.assertNotEqual(output, own_group)
 
 
 if __name__ == "__main__":

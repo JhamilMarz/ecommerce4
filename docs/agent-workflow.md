@@ -103,7 +103,16 @@ loop: pick first `todo` task whose depends_on are all `done`
   task proposes `.claude/` changes → status = approval, STOP and notify owner
   commit "<type>(<module>): <title> [<id>]", status = done
 ```
-The owner only intervenes on `blocked` and `approval`.
+The owner only intervenes on `blocked` and `approval`, and can stop a run at any time:
+
+| Request | Effect |
+|---|---|
+| `run.py --stop` from another terminal, or first Ctrl+C | the current task goes to its normal end (commit, approval or block), no other task starts, exit code as without the stop |
+| `run.py --stop --now`, or second Ctrl+C | the agent or the gate ends with its child processes, the attempt is undone as for the plan limit, the task is `todo`, exit code 130 |
+
+- An immediate stop during `--resume` keeps the changes, the failure file and the status `blocked`. During a commit it waits for the commit. `--approve` is one task: its first Ctrl+C stops at once.
+- A run holds a lock on `orchestrator.lock` in the git directory, with its process id. A second run in the repository is refused; `--stop` signals the holder (`SIGUSR1`, with `--now` `SIGTERM`). A free lock means that no run is active, so an old file never matters.
+- Git and, under `run.py`, the gate commands run in their own sessions, so Ctrl+C does not reach them; `gate.py` started by hand stops at the first one.
 
 - `blocked`: the failure file has the last error and the last answer of the implementer. The changes stay in the working tree. When the cause was outside the task, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
@@ -148,7 +157,8 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Failure with a cause outside `Allowed paths` | still retried with a higher effort, although the implementer already gave the fix; rule 6 of `implementer.md` ("fix what fails") has no exception for it | After E04 |
 | Context of a retry | gets the gate error, not the previous answer, so it diagnoses again | After E04 |
 | Findings of a blocked task | only those of the last answer survive a resume | After E04 |
-| Stop after the current task, pause and scheduled retry | only `--once` and `--max-tasks`, set at the start; a `STOP` file is not recognized and counts as a foreign change | After E04 |
+| Stopping a run | Ctrl+C or `run.py --stop`: after the current task; a second Ctrl+C or `--stop --now`: at once, the attempt is undone | Done |
+| Scheduled retry after the plan limit | the owner starts `run.py` again after the reset time | After E04 |
 | Change of the architecture tests | no agent can do it, so a new rule or a bug in one needs the owner. Design: see "Rules task" below | After E04 |
 | Reuse in another project | paths, stack and commands of this project are in the Python code (`OWNER_ONLY`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |
 | `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill | After E04 |

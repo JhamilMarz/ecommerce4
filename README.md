@@ -68,7 +68,13 @@ python3 orchestrator/run.py --once      # run one task
 python3 orchestrator/run.py --max-tasks 3   # stop after 3 committed tasks
 python3 orchestrator/run.py --max-cost 5    # start no task once the run spent an estimated 5 USD
 python3 orchestrator/run.py             # run all ready tasks
+python3 orchestrator/run.py --stop      # from another terminal: stop after the current task
+python3 orchestrator/run.py --stop --now    # stop at once and undo the current attempt
 ```
+
+- Ctrl+C on a run works like `--stop`; a second Ctrl+C works like `--stop --now`. An immediate stop exits with code 130, the task is `todo` again and a plain `run.py` continues later. During `--resume` it keeps the changes and the task stays `blocked`; a commit in progress is finished first.
+- `--approve` handles one task, so the first Ctrl+C stops it at once; the task still needs approval.
+- Only one run at a time per repository.
 
 - `run.py` needs a clean git tree (except with `--dry-run`). It runs `claude` itself, so it consumes tokens; no need to open Claude Code.
 - It edits code and commits on `main`, never pushes.

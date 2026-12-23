@@ -6,8 +6,10 @@ Usage: python3 orchestrator/gate.py
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -23,6 +25,7 @@ RESULTS_DIRECTORY = "TestResults"
 # covers builds, this also covers tools that start MSBuild without the response file.
 DOTNET_ENVIRONMENT = {"MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
 
+STOP_SECONDS = 10
 MAX_LINES = 60
 MAX_LINES_PER_TEST = 15
 FALLBACK_LINES = 20
@@ -40,14 +43,56 @@ class GateResult(NamedTuple):
     flaky: tuple[str, ...] = ()  # Tests that failed and then passed when they ran again.
 
 
-def run_command(command: list[str], directory: Path) -> tuple[int, str]:
+def stop_group(process: subprocess.Popen) -> None:
+    """Stop a process that leads its own session, together with the commands it started."""
+    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, signal_number)
+            process.wait(STOP_SECONDS)
+        except ProcessLookupError:
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    process.wait()
+
+
+def _command_environment() -> dict[str, str]:
     # The trimming below depends on English output.
-    environment = os.environ | DOTNET_ENVIRONMENT | {"DOTNET_CLI_UI_LANGUAGE": "en"}
+    return os.environ | DOTNET_ENVIRONMENT | {"DOTNET_CLI_UI_LANGUAGE": "en"}
+
+
+def run_in_own_session(command: list[str], directory: Path) -> tuple[int, str]:
+    """Like `run_command`, for `run.py`: Ctrl+C does not reach the command, an exception ends it with its children."""
+    # A file instead of a pipe: a process that keeps a pipe open would block the read.
+    with tempfile.TemporaryFile() as output:
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=directory,
+                env=_command_environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as error:
+            return 127, f"Cannot run {command[0]}: {error}"
+        try:
+            code = process.wait()
+        except BaseException:
+            stop_group(process)
+            raise
+        output.seek(0)
+        return code, output.read().decode(errors="replace")
+
+
+def run_command(command: list[str], directory: Path) -> tuple[int, str]:
+    """Run a command in the process group of the caller, so that Ctrl+C on `gate.py` stops it too."""
     try:
         process = subprocess.run(
             command,
             cwd=directory,
-            env=environment,
+            env=_command_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -231,6 +276,8 @@ def stop_build_servers() -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=60,
+            # A Ctrl+C that only asks `run.py` to stop later must not interrupt the shutdown.
+            start_new_session=True,
         )
     except (OSError, subprocess.TimeoutExpired):
         pass

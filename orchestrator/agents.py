@@ -3,21 +3,19 @@
 import json
 import os
 import re
-import signal
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
 from backlog import EFFORTS, Task
-from gate import DOTNET_ENVIRONMENT
+from gate import DOTNET_ENVIRONMENT, stop_group
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 IMPLEMENTER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "implementer.md"
 REVIEWER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "reviewer.md"
 
 TIMEOUT_SECONDS = 45 * 60
-STOP_SECONDS = 10
 MAX_FAILURE_LINES = 20
 MAX_TARGET_CHARS = 300
 
@@ -203,19 +201,6 @@ def build_review_command() -> list[str]:
     return [*command, "--allowedTools", *REVIEWER_TOOLS]
 
 
-def _stop(process: subprocess.Popen) -> None:
-    """Stop the agent and the commands it started."""
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, signal_number)
-            process.wait(STOP_SECONDS)
-        except ProcessLookupError:
-            break
-        except subprocess.TimeoutExpired:
-            continue
-    process.wait()
-
-
 def _execute(command: list[str], prompt: str, directory: Path, timeout: float) -> tuple[str | None, str]:
     """Run a command with the prompt as stdin; return the problem, if any, and the combined output."""
     # Files instead of pipes: a background process that keeps a pipe open would block the read.
@@ -242,10 +227,10 @@ def _execute(command: list[str], prompt: str, directory: Path, timeout: float) -
                 problem = f"The agent process failed with exit code {code}"
         except subprocess.TimeoutExpired:
             problem = f"The agent exceeded its timeout of {timeout:g} seconds"
-            _stop(process)
+            stop_group(process)
         except BaseException:
             # The agent has its own session, so Ctrl+C does not reach it.
-            _stop(process)
+            stop_group(process)
             raise
         stdout.seek(0)
         return problem, stdout.read().decode(errors="replace").strip()
