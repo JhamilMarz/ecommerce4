@@ -15,6 +15,7 @@ from gate import DOTNET_ENVIRONMENT, stop_group
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 IMPLEMENTER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "implementer.md"
 REVIEWER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "reviewer.md"
+SECURITY_REVIEWER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "security-reviewer.md"
 
 TIMEOUT_SECONDS = 45 * 60
 MAX_FAILURE_LINES = 20
@@ -106,6 +107,22 @@ def _read_rules(path: Path) -> str:
     return rules.strip()
 
 
+def rules_problems() -> list[str]:
+    """Return the agent files that cannot be used, so that a run finds out before it pays for an agent."""
+    problems = []
+    for path in (IMPLEMENTER_RULES, REVIEWER_RULES, SECURITY_REVIEWER_RULES):
+        try:
+            if not _read_rules(path):
+                problems.append(f"{path}: the file has no rules")
+        except FileNotFoundError:
+            problems.append(f"{path}: the file is missing")
+        except IndexError:
+            problems.append(f"{path}: the front matter has no end")
+        except (OSError, UnicodeDecodeError) as error:
+            problems.append(f"{path}: cannot read the file: {error}")
+    return problems
+
+
 def _task_section(task: Task) -> str:
     return f"# Task\n\n{task.path.read_text(encoding='utf-8').strip()}"
 
@@ -122,9 +139,9 @@ def build_prompt(task: Task, failure: str | None = None, answer: str = "") -> st
     return "\n\n".join(parts) + "\n"
 
 
-def build_review_prompt(task: Task, diff: str) -> str:
-    """Join the reviewer rules, the task file and the diff."""
-    return f"{_read_rules(REVIEWER_RULES)}\n\n{_task_section(task)}\n\n# Diff\n\n<diff>\n{diff.rstrip()}\n</diff>\n"
+def build_review_prompt(task: Task, diff: str, rules: Path) -> str:
+    """Join the rules of a reviewer, the task file and the diff."""
+    return f"{_read_rules(rules)}\n\n{_task_section(task)}\n\n# Diff\n\n<diff>\n{diff.rstrip()}\n</diff>\n"
 
 
 def parse_review(output: str) -> Review | None:
@@ -346,4 +363,5 @@ def run_implementer(task: Task, prompt: str) -> AgentResult:
 
 
 def run_reviewer(task: Task, prompt: str) -> AgentResult:
+    """Run a reviewer; the normal and the security review differ only in the prompt."""
     return run_agent(build_review_command(), prompt)

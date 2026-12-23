@@ -48,6 +48,7 @@ RED = GateResult(False, "tests", "Failed T.Should_Work")
 APPROVED = '{"approved": true, "reasons": []}'
 REJECTED = '{"approved": false, "reasons": ["src/new.txt: wrong text", "no test"]}'
 NOTED = '{"approved": true, "reasons": [], "notes": ["stale comment"]}'
+SECURITY_RULES = "Rules of the security reviewer."
 NO_FINDINGS = "agent result\n```followups\n[]\n```"
 FOUND = 'done\n```followups\n[{"type": "defect", "text": "broken", "path": "a.py"}]\n```'
 
@@ -62,6 +63,7 @@ sys.path.insert(0, orchestrator)
 import agents, gate, run
 
 root = Path(root)
+agents.SECURITY_REVIEWER_RULES = agents.REVIEWER_RULES
 signal.signal(signal.SIGHUP, getattr(signal, hangup))
 command = [sys.executable, "-c", child, scratch]
 
@@ -115,6 +117,14 @@ class RunTestCase(unittest.TestCase):
         self.efforts = []
         self.models = []
         self.gate_runs = 0
+        # Outside the repository of the test, whose working tree must be clean.
+        rules = tempfile.TemporaryDirectory()
+        self.addCleanup(rules.cleanup)
+        self.security_rules = Path(rules.name) / "security-reviewer.md"
+        self.security_rules.write_text(f"---\nname: security-reviewer\n---\n{SECURITY_RULES}\n", encoding="utf-8")
+        patch = mock.patch.object(agents, "SECURITY_REVIEWER_RULES", self.security_rules)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.write("src/old.txt", "old")
         self.write("other.txt", "other")
         self.write(".gitignore", f"{run.PENDING_METRICS}\n")
@@ -289,6 +299,125 @@ class RunTests(RunTestCase):
         code, _ = self.run_main([self.edit()], [GREEN], [AgentResult(False, "exit code 1")])
         self.assertEqual(code, 1)
         self.assert_blocked("reviewer", 1)
+
+    def security_reviews(self):
+        """Say for each review whether it was the one of the security reviewer."""
+        return [prompt.startswith(SECURITY_RULES) for prompt in self.review_prompts]
+
+    def test_should_commit_after_both_reviews_when_listed_path_changes(self):
+        paths = (
+            "src/BuildingBlocks/Platform.Auth/a.cs",
+            "src/BuildingBlocks/Platform.Keycloak/a.cs",
+            "src/BuildingBlocks/Platform.MultiTenancy/a.cs",
+            "src/Modules/New/a.cs",
+            "src/Host/Platform.Host/a.cs",
+            "deploy/a.yml",
+        )
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("- src/**", "- src/**\n- deploy/**"))
+        self.commit()
+        start = self.git("rev-parse", "HEAD").strip()
+        for path in paths:
+            with self.subTest(path):
+                self.git("reset", "-q", "--hard", start)
+                self.review_prompts.clear()
+                code, _ = self.run_main([self.edit(path)], [GREEN], [APPROVED, APPROVED])
+                self.assertEqual(code, 0)
+                self.assertEqual(self.security_reviews(), [False, True])
+                self.assertIn(f"+++ b/{path}", self.review_prompts[1])
+                self.assertIn("## Acceptance criteria\n- [ ] Works", self.review_prompts[1])
+                self.assertEqual(self.statuses(), ["done", "todo"])
+
+    def test_should_review_security_when_file_is_deleted_or_moved_from_listed_path(self):
+        self.write("src/Host/a.cs", "a")
+        self.commit()
+        move = (self.root / "src/Host/a.cs").rename
+        code, _ = self.run_main([lambda: move(self.root / "src/a.cs") and None], [GREEN], [APPROVED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.security_reviews(), [False, True])
+
+    def test_should_review_once_when_no_listed_path_changes(self):
+        code, _ = self.run_main([self.edit("src/BuildingBlocks/Platform.Web/deploy/a.cs")], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.security_reviews(), [False])
+
+    def test_should_not_review_security_when_first_reviewer_rejects(self):
+        reviews = [REJECTED, APPROVED, APPROVED]
+        code, _ = self.run_main(self.edits("src/Host/a.cs")[:2], [GREEN] * 2, reviews)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.security_reviews(), [False, False, True])
+
+    def test_should_run_both_reviews_again_when_security_reviewer_rejects(self):
+        reviews = [APPROVED, REJECTED, APPROVED, APPROVED]
+        code, _ = self.run_main(self.edits("src/Host/a.cs")[:2], [GREEN] * 2, reviews)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.security_reviews(), [False, True, False, True])
+        self.assertIn("Step: security review\n\n~~~\n- src/new.txt: wrong text\n- no test\n~~~", self.prompts[1])
+
+    def test_should_block_task_when_security_reviewer_always_rejects(self):
+        code, _ = self.run_main(self.edits("src/Host/a.cs"), [GREEN] * 3, [APPROVED, REJECTED] * 3)
+        self.assertEqual(code, 1)
+        self.assert_blocked("security review", 3)
+        self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), "1")
+
+    def test_should_stop_early_when_retry_after_security_review_changes_nothing(self):
+        code, _ = self.run_main([self.edit("src/Host/a.cs")] * 2, [GREEN], [APPROVED, REJECTED])
+        self.assertEqual(code, 1)
+        self.assert_blocked("security review", 2)
+
+    def test_should_only_repeat_security_review_when_its_answer_is_invalid(self):
+        reviews = [APPROVED, "unreadable", REJECTED, APPROVED, APPROVED]
+        code, _ = self.run_main(self.edits("src/Host/a.cs")[:2], [GREEN] * 2, reviews)
+        self.assertEqual(code, 0)
+        # The rejection changes the files, so the earlier approval no longer counts.
+        self.assertEqual(self.security_reviews(), [False, True, True, False, True])
+
+    def test_should_run_security_review_when_first_answer_was_invalid(self):
+        code, _ = self.run_main([self.edit("src/Host/a.cs")], [GREEN], ["unreadable", APPROVED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.security_reviews(), [False, False, True])
+
+    def test_should_block_without_retry_when_security_reviewer_process_fails(self):
+        code, _ = self.run_main([self.edit("src/Host/a.cs")], [GREEN], [APPROVED, AgentResult(False, "exit code 1")])
+        self.assertEqual(code, 1)
+        self.assert_blocked("security-reviewer", 1)
+
+    def test_should_store_notes_and_metrics_of_security_reviewer_with_its_role(self):
+        code, _ = self.run_main([self.metered("src/Host/a.cs")], [GREEN], [self.reply(APPROVED), self.reply(NOTED)])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.inbox("HEAD"), [self.finding("security-reviewer", "review-note", "stale comment", "")])
+        expected = [("implementer", "passed"), ("reviewer", "approved"), ("security-reviewer", "approved")]
+        self.assertEqual(self.outcomes("HEAD"), expected)
+        line = self.metrics("HEAD")[2]
+        self.assertEqual((line["model"], line["effort"], line["attempt"]), ("claude-sonnet-5-6", "high", 1))
+
+    def test_should_review_security_when_task_is_resumed(self):
+        self.run_main([self.edit("src/Host/a.cs")] * 2, [RED] * 2)
+        self.prompts.clear()
+        code, _ = self.resume(gates=[GREEN], reviews=[APPROVED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.security_reviews(), [False, True])
+
+    def test_should_stop_before_implementer_when_rules_file_is_missing(self):
+        for name in ("IMPLEMENTER_RULES", "REVIEWER_RULES", "SECURITY_REVIEWER_RULES"):
+            with self.subTest(name), mock.patch.object(agents, name, self.root / "missing.md"):
+                code, output = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn("the rules of an agent cannot be used:\n", output)
+                self.assertIn("missing.md: the file is missing", output)
+                self.assertEqual(self.prompts, [])
+                self.assertEqual(self.statuses(), ["todo", "todo"])
+                self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_should_refuse_to_resume_and_keep_changes_when_rules_file_is_missing(self):
+        self.block()
+        report = self.report()
+        self.security_rules.unlink()
+        code, output = self.resume()
+        self.assertEqual(code, 1)
+        self.assertIn("security-reviewer.md: the file is missing", output)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertEqual(self.report(), report)
+        self.assertTrue((self.root / "src/new.txt").exists())
 
     def test_should_block_task_when_commit_fails(self):
         hook = self.root / ".git/hooks/pre-commit"

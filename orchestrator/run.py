@@ -54,6 +54,18 @@ REPORT_HEADING = "## Last answer of the implementer"
 FINDINGS_HEADING = "## Findings of all attempts"
 GATE_STEP = "gate: "
 RULES_STEP = "rules check"
+REVIEW_STEP = "review"
+SECURITY_REVIEW_STEP = "security review"
+
+# A task that changes a file whose path starts with one of these also needs the approval of the security reviewer.
+SECURITY_PATHS = (
+    "src/BuildingBlocks/Platform.Auth",
+    "src/BuildingBlocks/Platform.Keycloak",
+    "src/BuildingBlocks/Platform.MultiTenancy",
+    "src/Modules/",
+    "src/Host/",
+    "deploy/",
+)
 
 # Added to the prompts of a task with `rules: true`; the rules of the agents describe every other task.
 RULES_IMPLEMENTER_NOTE = f"""
@@ -81,7 +93,7 @@ LOCK_NAME = "orchestrator.lock"
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
 RulesCheck = Callable[[], tuple[bool, list[str]]]
-Workers = tuple[Agent, Agent, Gate, RulesCheck]  # Implementer, reviewer, gate and rules check.
+Workers = tuple[Agent, Agent, Gate, RulesCheck]  # Implementer, reviewer (both reviews), gate and rules check.
 
 
 class Outcome(enum.Enum):
@@ -119,6 +131,12 @@ class Totals:
 class Cause(NamedTuple):
     path: str  # Relative to the repository.
     line: str  # The path and the text as the agent wrote them.
+
+
+class ReviewKind(NamedTuple):
+    role: str  # In the metrics and the inbox.
+    step: str  # Of a rejection.
+    rules: Path
 
 
 class Failure(NamedTuple):
@@ -418,9 +436,17 @@ def _implementer_prompt(task: Task, feedback: str | None = None, previous_answer
     return prompt + RULES_IMPLEMENTER_NOTE if task.rules else prompt
 
 
-def _review_prompt(task: Task, diff: str) -> str:
-    prompt = agents.build_review_prompt(task, diff)
+def _review_prompt(task: Task, diff: str, rules: Path) -> str:
+    prompt = agents.build_review_prompt(task, diff, rules)
     return prompt + RULES_REVIEWER_NOTE if task.rules else prompt
+
+
+def _review_kinds(root: Path) -> list[ReviewKind]:
+    """Return the reviews the changes need, in order; the changed files decide, not the author of the task."""
+    kinds = [ReviewKind("reviewer", REVIEW_STEP, agents.REVIEWER_RULES)]
+    if any(path.startswith(SECURITY_PATHS) for path in changed_files(root)):
+        kinds.append(ReviewKind("security-reviewer", SECURITY_REVIEW_STEP, agents.SECURITY_REVIEWER_RULES))
+    return kinds
 
 
 def _implement(
@@ -505,7 +531,7 @@ def complete(
     records: list[dict],
     resumed: str | None = None,
 ) -> Failure | None:
-    """Repeat implementer, checks and review until all pass; return the last failure when they do not.
+    """Repeat implementer, checks and reviews until all pass; return the last failure when they do not.
 
     With `resumed`, the last answer of the implementer of a blocked task, the first attempt runs no implementer:
     it checks and reviews the changes that are already in the working tree. `findings` then has those of the
@@ -521,6 +547,7 @@ def complete(
     failure = None
     report = resumed or ""
     review_only = False
+    approvals: set[str] = set()  # Roles that approved the changes as they are now.
     runs = 0  # Of the implementer; a review-only attempt does not raise its model or effort.
     for attempt in range(1, MAX_ATTEMPTS + 1):
         check_only = resumed is not None and attempt == 1
@@ -538,6 +565,7 @@ def complete(
             failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings)
         elif not review_only:
             previous, before = failure, full_diff(root)
+            approvals.clear()
             runs += 1
             # The agent reads the model and the effort from the task.
             implementer = _metered(agent, "implementer", current, attempt, model, effort, records, findings)
@@ -548,7 +576,7 @@ def complete(
             report = answer
             _collect(findings, "implementer", agents.parse_followups(report))
             stuck = previous is not None and full_diff(root) == before
-            if stuck and previous.step == "review":
+            if stuck and previous.step in (REVIEW_STEP, SECURITY_REVIEW_STEP):
                 _settle(records, previous.step)
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
@@ -565,26 +593,35 @@ def complete(
 
         if review_only or failure is None:
             model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
-            review_run = _metered(reviewer, "reviewer", task, attempt, model, effort, records, findings)
-            result = review_run(_review_prompt(task, full_diff(root)))
-            if not result.completed:
-                _settle(records, "agent")
-                return Failure("reviewer", result.output, attempt, report)
-            review = agents.parse_review(result.output)
-            _settle(records, "invalid" if review is None else "approved" if review.approved else "rejected")
-            if review:
-                notes = [{"type": "review-note", "text": note, "path": ""} for note in review.notes]
-                _collect(findings, "reviewer", notes)
-            if review and review.approved:
-                print(f"{task.id}: approved", flush=True)
+            failure = None
+            for kind in _review_kinds(root):
+                # Only after an unreadable answer: the changes are still those that this reviewer approved.
+                if kind.role in approvals:
+                    continue
+                review_run = _metered(reviewer, kind.role, task, attempt, model, effort, records, findings)
+                result = review_run(_review_prompt(task, full_diff(root), kind.rules))
+                if not result.completed:
+                    _settle(records, "agent")
+                    return Failure(kind.role, result.output, attempt, report)
+                review = agents.parse_review(result.output)
+                _settle(records, "invalid" if review is None else "approved" if review.approved else "rejected")
+                if review:
+                    notes = [{"type": "review-note", "text": note, "path": ""} for note in review.notes]
+                    _collect(findings, kind.role, notes)
+                if review and review.approved:
+                    print(f"{task.id}: {kind.step}: approved", flush=True)
+                    approvals.add(kind.role)
+                    continue
+                # The implementer cannot fix an unreadable answer, so the next attempt only asks for a new review.
+                review_only = review is None
+                if review is None:
+                    lines = [f"The {kind.role} did not answer with the expected JSON:", *result.output.splitlines()]
+                else:
+                    lines = [f"- {reason}" for reason in review.reasons] or [f"The {kind.role} gave no reasons"]
+                failure = Failure(kind.step, _limit(lines), attempt)
+                break
+            if failure is None:
                 return None
-            # The implementer cannot fix an unreadable answer, so the next attempt only asks for a new review.
-            review_only = review is None
-            if review is None:
-                lines = ["The reviewer did not answer with the expected JSON:", *result.output.splitlines()]
-            else:
-                lines = [f"- {reason}" for reason in review.reasons] or ["The reviewer gave no reasons"]
-            failure = Failure("review", _limit(lines), attempt)
 
         feedback = f"Step: {failure.step}\n\n~~~\n{failure.output}\n~~~"
         print(f"{task.id}: failed at {failure.step}\n{failure.output}", flush=True)
@@ -932,6 +969,14 @@ def _require_clean(root: Path) -> None:
         raise OrchestratorError("the working tree is not clean:\n" + _limit(changes))
 
 
+def _require_ready(root: Path) -> None:
+    """Refuse an invalid backlog or agent rules that cannot be used, before any agent runs."""
+    if problems := backlog.validate(root / "backlog"):
+        raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
+    if problems := agents.rules_problems():
+        raise OrchestratorError("the rules of an agent cannot be used:\n" + "\n".join(problems))
+
+
 def _halted(totals: Totals, stop: Stop, max_tasks: int | None, max_cost: float | None) -> str:
     """Return why no other task may start, or an empty string when one may."""
     if stop.after_task or stop.now:
@@ -958,8 +1003,7 @@ def resume(
 
     The changes are in the working tree, or set aside until the fix of the blocker is done; that fix then runs first.
     """
-    if problems := backlog.validate(root / "backlog"):
-        raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
+    _require_ready(root)
     task = _load_with_status(task_id, "blocked", "is not blocked", root)
     item = _set_aside_of(task_id, root)
     if item and (root / _failure_name(task_id)).is_file():
@@ -1049,8 +1093,7 @@ def run(
             print(f"Stopping: {reason}")
             break
         # Checked before every task, because a task may change the backlog.
-        if problems := backlog.validate(root / "backlog"):
-            raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
+        _require_ready(root)
         # A dry run changes nothing, so it also works with uncommitted changes.
         if not dry_run:
             _require_clean(root)

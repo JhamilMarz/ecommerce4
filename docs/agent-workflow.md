@@ -77,7 +77,7 @@ A task with `rules: true` in the front matter adds or fixes architecture rules. 
 |---|---|---|
 | `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process`, `blocker` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`). `blocker`: the cause of a failure the task cannot fix; `path` names the file to fix, `text` the cause and the exact fix |
 | `implementer` | `unparsed` | last 40 lines of an answer without a valid block |
-| `reviewer` | `review-note` | `notes` of the review JSON |
+| `reviewer`, `security-reviewer` | `review-note` | `notes` of the review JSON |
 | `orchestrator` | `process` | each distinct permission denial of the task |
 | `orchestrator` | `defect` | each flaky test the gate found |
 
@@ -112,6 +112,7 @@ loop: pick first `todo` task whose depends_on are all `done`
      retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
   reviewer: new process, diff vs acceptance criteria + allowed paths + ADRs → approve / reject with reasons (counts as a retry)
+  security reviewer: only after that approval and when a changed file is in `SECURITY_PATHS`; same answer, a rejection counts as a retry
   inbox: append followups and review notes to backlog/inbox.jsonl (part of the task commit)
   task proposes `.claude/` changes → status = approval, STOP and notify owner
   commit "<type>(<module>): <title> [<id>]", status = done
@@ -128,9 +129,16 @@ The owner only intervenes on `blocked` and `approval`, and can stop a run at any
 - Git and, under `run.py`, the gate commands run in their own sessions, so Ctrl+C does not reach them; `gate.py` started by hand stops at the first one.
 
 - A retry gets the failure and the previous answer: its last 40 lines, without the `followups` block.
-- A `blocker` ends the retries only when the gate failed and its `path` is outside `Allowed paths`; it never makes a gate pass. With an empty or allowed `path`, or at `allowed paths`, `inbox`, `rules check` or `review`, the task is retried. The blocker in the answer of a resumed task does not count: the owner may have fixed it.
+- A `blocker` ends the retries only when the gate failed and its `path` is outside `Allowed paths`; it never makes a gate pass. With an empty or allowed `path`, or at `allowed paths`, `inbox`, `rules check`, `review` or `security review`, the task is retried. The blocker in the answer of a resumed task does not count: the owner may have fixed it.
 - `blocked`: the failure file has the last error, the blocker if it ended the retries, the last answer of the implementer and the findings of all attempts. The changes stay in the working tree. When the cause was outside the task and no [blocker fix](#blocker-fix) ran, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
+
+### Security review
+A second agent (role `security-reviewer`, rules in `.claude/agents/security-reviewer.md`) reviews what touches authentication, permissions, tenants or personal data ([ADR-0014](adr/0014-verifiable-security.md)).
+- The changed files decide, not the task: any new, changed or deleted file under a prefix of `SECURITY_PATHS` (`orchestrator/run.py`): the building blocks `Platform.Auth`, `Platform.Keycloak` and `Platform.MultiTenancy`, `src/Modules/`, `src/Host/` and `deploy/`. Every other task has one review.
+- It looks for missing or wrong access checks, access to data of another tenant, personal data or credentials in logs and errors, injection, unsafe defaults, and tests that do not prove the denial. It names the ASVS id when one applies.
+- It has the model, effort, tools and caps of the reviewer. A rejection is a failure at `security review`; the next attempt runs the implementer, the gate and both reviews again. After an unreadable answer only the review that gave it is repeated, because the changes are the same.
+- `run.py` and `--resume` start no agent when a rules file of an agent is missing or cannot be used.
 
 ### Blocker fix
 A task that ends with a `blocker` in one file outside its paths does not wait for the owner (`orchestrator/blocker.py`):
@@ -162,9 +170,9 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 - Each implementer retry runs one level higher than the previous run, up to the cap; an effort already above the cap stays.
 - A `haiku` task runs on Haiku only once. Every later implementer run, and the first one after `--resume`, uses `sonnet`: it starts at the `sonnet` default (`high` for triage) and goes up one level per retry to its cap; a higher `effort:` of the task stays. `sonnet` and `opus` tasks keep their model.
 - Use `haiku` only when the task already describes the solution and touches few files; never for authentication, permissions, tenant isolation, concurrency, migrations or the orchestrator.
-- Reviewer: always `sonnet`, effort `high`, also in a review-only retry.
+- Reviewer and security reviewer: always `sonnet`, effort `high`, also in a review-only retry.
 - Commands pass the pinned id, never the alias. A new version is a change to `MODEL_IDS`.
-- Caps per agent run: implementer 80 turns and 4 USD, reviewer 25 turns and 1 USD. The USD value is the client's estimate at list price, not the subscription quota.
+- Caps per agent run: implementer 80 turns and 4 USD, reviewer and security reviewer 25 turns and 1 USD each. The USD value is the client's estimate at list price, not the subscription quota.
 - Prompt cache: agents write the five-minute cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`). On a subscription the default is one hour, 1.6 times the price to write; writes were 54 % of the agent cost of E04, and the longest pause between two requests of an agent was 150 s. Review it when a command or a gate run of an agent comes near five minutes: a longer pause loses the cache.
 - Start context: agents run without bundled skills and git instructions (`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`); skills in `.claude/skills/` stay available.
 - These variables (`AGENT_ENVIRONMENT`) are set for agent processes only: interactive sessions have long pauses, so one hour is cheaper there.
@@ -183,12 +191,13 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Turn and spend caps per agent | `--max-turns`, `--max-budget-usd` | Done |
 | Usage limit of the plan | an `is_error` answer with `hit your` + `limit`, or `api_error_status` 429: the attempt is undone, the task is `todo` again, the message with the reset time is printed, exit code 2; no failure file, no retry | Done |
 | Per-run cap | `run.py --max-tasks N` stops after N committed tasks; `--max-cost USD` starts no task once the estimated spend reached it; the run total of tasks, turns and USD is printed | Done |
-| Metrics | one line per agent run in `backlog/metrics.jsonl` (task, role, attempt, model, effort, is_error, turns, duration, cost, tokens with `cache_creation_1h_input_tokens`, denial count, `outcome`), part of the task commit; agents run with `--output-format json`. Implementer `outcome`: `passed` (gate passed) or the failed step; reviewer: `approved`, `rejected`, `invalid`, `agent`; both: `limit`, `interrupted`. A run without a readable answer has no usage numbers. A blocked task adds a line with `role` `orchestrator`, `outcome` `blocked` and `step`. After the plan limit or an immediate stop, the lines wait in `backlog/.metrics-pending.jsonl` (ignored by git) and move to `metrics.jsonl` with the next lines stored | Done |
-| Efficiency report | `python3 orchestrator/efficiency.py [--group E04]`: per epic, from `metrics.jsonl` and `index.json`, no tokens; measures in ADR-0012. `run.py` prints the rows of the groups it worked on after the run total (lines still pending are not in them) | Done |
+| Metrics | one line per agent run in `backlog/metrics.jsonl` (task, role, attempt, model, effort, is_error, turns, duration, cost, tokens with `cache_creation_1h_input_tokens`, denial count, `outcome`), part of the task commit; agents run with `--output-format json`. Implementer `outcome`: `passed` (gate passed) or the failed step; `reviewer` and `security-reviewer`: `approved`, `rejected`, `invalid`, `agent`; all: `limit`, `interrupted`. A run without a readable answer has no usage numbers. A blocked task adds a line with `role` `orchestrator`, `outcome` `blocked` and `step`. After the plan limit or an immediate stop, the lines wait in `backlog/.metrics-pending.jsonl` (ignored by git) and move to `metrics.jsonl` with the next lines stored | Done |
+| Efficiency report | `python3 orchestrator/efficiency.py [--group E04]`: per epic, from `metrics.jsonl` and `index.json`, no tokens; measures in ADR-0012. The first run of each role in a task is normal cost, also of the security reviewer, and later ones are rework. `run.py` prints the rows of the groups it worked on after the run total (lines still pending are not in them) | Done |
 | Permission denials | each distinct denial of a task becomes an inbox entry (`source` `orchestrator`, `type` `process`) naming tool and command or path | Done |
 | Findings inbox and triage | `backlog/inbox.jsonl`, triage task per epic | Done |
 | Context size checks | gate step `context` (`orchestrator/checks.py`): root `CLAUDE.md` ≤ 80 lines, other `CLAUDE.md` under `src/` and `samples/` ≤ 40, task files of `todo` tasks ≤ 60 | Done |
 | Secret scan | same gate step: private key header, AWS key id, JWT, literal `Password=`/`password:`/`secret` value in tracked or new files; accepted findings in `orchestrator/secret_allowlist.txt` (`path reason`) | Done |
+| Security review | a [second reviewer](#security-review) when the changes touch `SECURITY_PATHS` | Done |
 | ASVS requirement table | same gate step (`orchestrator/asvs.py`), over `docs/security/asvs/V*.md`. Fails on an id of `HEAD` that is gone, a repeated id, a changed level or requirement text, an unknown state, or a wrong number of columns. `proven` and `decision` need a path, and every listed path is a file of the repository; `planned` needs an epic or task id of `docs/roadmap.md` or `backlog/index.json`; `not-applicable` needs a reason. `open` rows pass until version 1.0 (E11). `python3 orchestrator/asvs.py` prints the count of each state per chapter | Done |
 | Vulnerable packages and licenses | gate step `packages` (`orchestrator/packages_check.py`), after `build`. Licenses, always: every resolved package of the solution has an expression of MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or PostgreSQL, else it is in `orchestrator/license_allowlist.txt` (`package reason`). Vulnerabilities of any severity, direct or transitive: when `CI` is set, or `Directory.Packages.props` or a `*.csproj` differs from `HEAD` (needs the network). When that command cannot run, the step fails in CI and prints one line elsewhere | Done |
 | Whole modules in `Context` | the validator limits each `**` pattern ([Task file](#task-file-backloge04-t002-create-tenantmd)); the `new-task` skill asks for the golden slice and exact files | Done |

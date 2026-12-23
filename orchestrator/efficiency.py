@@ -14,7 +14,7 @@ import backlog
 
 METRICS_NAME = "metrics.jsonl"
 NOTE = "USD is the client's estimate at list price, not the plan quota"
-AGENT_ROLES = ("implementer", "reviewer")
+AGENT_ROLES = ("implementer", "reviewer", "security-reviewer")
 SUCCESSFUL = ("passed", "approved")
 STOPPED = ("limit", "interrupted")
 HEADINGS = ("group", "done", "USD/task", "rework", "first try", "blocked", "stopped")

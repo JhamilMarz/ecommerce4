@@ -221,6 +221,33 @@ class BuildPromptTests(unittest.TestCase):
         self.assertNotIn("# Report", self.build("gate", "```followups\n[]\n```"))
 
 
+class RulesProblemsTests(unittest.TestCase):
+    def problems(self, content):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rules.md"
+            if content is not None:
+                path.write_bytes(content)
+            names = ("IMPLEMENTER_RULES", "REVIEWER_RULES", "SECURITY_REVIEWER_RULES")
+            with mock.patch.multiple(agents, **dict.fromkeys(names, path)):
+                return agents.rules_problems()
+
+    def test_should_return_nothing_when_files_have_rules(self):
+        self.assertEqual(self.problems(b"---\nname: x\n---\nRules."), [])
+
+    def test_should_name_each_file_that_cannot_be_used(self):
+        cases = (
+            (None, "the file is missing"),
+            (b"---\nname: x\n---\n", "the file has no rules"),
+            (b"---\nname: x\n", "the front matter has no end"),
+            (b"\xff", "cannot read the file"),
+        )
+        for content, problem in cases:
+            with self.subTest(problem):
+                problems = self.problems(content)
+                self.assertEqual(len(problems), 3)
+                self.assertIn(f"rules.md: {problem}", problems[0])
+
+
 class CommandTests(unittest.TestCase):
     def test_should_ask_for_json_output_when_building_commands(self):
         self.assertEqual(option(agents.build_command("sonnet", "high"), "--output-format"), "json")

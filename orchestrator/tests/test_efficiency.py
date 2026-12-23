@@ -61,6 +61,18 @@ class EfficiencyTests(unittest.TestCase):
         self.assertEqual(self.row(output, "E01"), ["E01", "2", "2.00", "12%", "1", "1", "2"])
         self.assertEqual(self.row(output, "C"), ["C", "1", "2.00", "0%", "1", "0", "0"])
 
+    def test_should_count_only_later_runs_of_security_reviewer_as_rework(self):
+        first = [line("E01-T001", cost=2.0), line("E01-T001", "reviewer", 1.0, "approved")]
+        self.write([*first, line("E01-T001", "security-reviewer", 1.0, "approved")])
+        _, output, _ = self.run_main()
+        self.assertEqual(self.row(output, "E01"), ["E01", "1", "4.00", "0%", "1", "0", "0"])
+
+        rejected = line("E01-T001", "security-reviewer", 1.0, "rejected")
+        self.write([*first, rejected, line("E01-T001", "security-reviewer", 1.0, "approved")])
+        _, output, _ = self.run_main()
+        self.assertEqual(self.row(output, "E01"), ["E01", "1", "5.00", "20%", "1", "0", "0"])
+        self.assertIn("rejected: 1 runs, 1.00 USD", output)
+
     def test_should_show_dash_when_outcomes_are_missing(self):
         self.write([line("E01-T001", outcome=None), line("E01-T001", "reviewer", 1.0, "approved")])
         _, output, _ = self.run_main()
