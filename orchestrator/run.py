@@ -23,6 +23,7 @@ from typing import IO, NamedTuple
 import agents
 import backlog
 import cpu_limit
+import efficiency
 import gate
 from agents import AgentResult
 from backlog import Task
@@ -71,6 +72,7 @@ class Totals:
     tasks: int = 0
     turns: int = 0
     cost: float = 0.0
+    groups: set[str] = dataclasses.field(default_factory=set)  # Of the tasks worked on.
 
     def add(self, records: list[dict]) -> None:
         # A run without a readable answer has no usage numbers.
@@ -570,6 +572,7 @@ def _run_task(
     resumed: str | None = None,
 ) -> bool:
     backlog.set_status(task.id, "doing", root / "backlog")
+    totals.groups.add(efficiency.group_of(task.id))
     findings: list[dict[str, str]] = []
     records: list[dict] = []
     # Read before the agents run: what they write to this ignored file is not checked, so it is discarded.
@@ -606,6 +609,16 @@ def _run_task(
     else:
         totals.tasks += 1
     return failure is None
+
+
+def _print_totals(totals: Totals, root: Path) -> None:
+    """Print the run total and the efficiency of the groups worked on."""
+    print(totals.line())
+    try:
+        if text := efficiency.summary(root / "backlog", totals.groups):
+            print(text)
+    except Exception as error:  # The report is information only: it never changes how the run ends.
+        print(f"No efficiency report: {error}")
 
 
 def _confirm(question: str) -> bool:
@@ -647,14 +660,16 @@ def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
         _restore(failure_file, content)
         backlog.set_status(task_id, "blocked", root / "backlog")
         if isinstance(error, StopNow):
-            print(f"{task_id}: stopped, the changes are kept and the task is still blocked\n{totals.line()}")
+            print(f"{task_id}: stopped, the changes are kept and the task is still blocked")
+            _print_totals(totals, root)
             return STOP_EXIT_CODE
         if not isinstance(error, UsageLimitReached):
             raise
         print(f"{task_id}: plan usage limit reached, the changes are kept and the task is still blocked")
-        print(f"{error}\n{totals.line()}")
+        print(error)
+        _print_totals(totals, root)
         return LIMIT_EXIT_CODE
-    print(totals.line())
+    _print_totals(totals, root)
     if stop.now:
         return STOP_EXIT_CODE
     return 0 if succeeded else 1
@@ -740,15 +755,17 @@ def run(
             succeeded = _run_task(task, agent, reviewer, run_gate, root, totals)
         except UsageLimitReached as limit:
             print(f"{task.id}: plan usage limit reached, the attempt was undone and the task is todo again")
-            print(f"{limit}\n{totals.line()}")
+            print(limit)
+            _print_totals(totals, root)
             return LIMIT_EXIT_CODE
         except StopNow:
-            print(f"{task.id}: stopped, the attempt was undone and the task is todo again\n{totals.line()}")
+            print(f"{task.id}: stopped, the attempt was undone and the task is todo again")
+            _print_totals(totals, root)
             return STOP_EXIT_CODE
         if once:
             break
     _print_summary(root)
-    print(totals.line())
+    _print_totals(totals, root)
     if stop.now:
         return STOP_EXIT_CODE
     return 0 if succeeded else 1

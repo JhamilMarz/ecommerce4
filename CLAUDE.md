@@ -31,6 +31,7 @@ SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors
 - Format check: `dotnet format Platform.slnx --verify-no-changes`
 - Dev stack (needs `deploy/.env`, see `README.md`): `docker compose -f deploy/docker-compose.yml up -d`
 - Orchestrator: `python3 orchestrator/run.py` (`--dry-run` prints the next task, `--once` runs one task, `--resume ID` retries a blocked task with its changes)
+- Efficiency per epic (cost, rework, stops): `python3 orchestrator/efficiency.py` (`--group E04`)
 
 ## Golden rules
 1. Read only what your task lists in `Context`; touch only `Allowed paths`.

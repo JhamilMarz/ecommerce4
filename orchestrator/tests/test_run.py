@@ -881,6 +881,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.statuses(), ["done", "done"])
         self.assertIn("Run total: 2 tasks, 6 turns, 1.0000 USD estimated", output)
 
+    def test_should_print_efficiency_of_worked_groups_after_total(self):
+        code, output = self.run_main([self.metered("src/a.txt")], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        report = output[output.index("Run total:") :]
+        self.assertIn("not the plan quota", report)
+        self.assertRegex(report, r"(?m)^X +1 ")
+
+    def test_should_keep_exit_code_when_efficiency_report_fails(self):
+        with mock.patch.object(run.efficiency, "summary", side_effect=ValueError("broken")):
+            code, output = self.run_main([self.edit()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("No efficiency report: broken", output)
+
     def test_should_run_change_task_in_changes_folder(self):
         self.write("backlog/changes/C-001.md", TASK.format(id="C-001"))
         entry = {"id": "C-001", "file": "changes/C-001.md", "status": "todo", "depends_on": []}
