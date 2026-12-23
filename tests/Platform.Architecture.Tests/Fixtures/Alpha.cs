@@ -60,6 +60,13 @@ namespace Platform.Modules.Alpha
         internal sealed record Nested(BetaService Service);
     }
 
+    // Compliant: ArchUnitNET 0.13.5 confuses T with the one of the same method shape in Beta.
+    internal static class AlphaRules
+    {
+        public static IRuleBuilderOptions<T, string> RequiredName<T>(this IRuleBuilder<T, string> rule) =>
+            rule.NotEmpty().MaximumLength(100);
+    }
+
     public sealed class PublicService;
 
     public interface IPublicInterface;
