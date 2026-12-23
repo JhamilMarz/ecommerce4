@@ -83,6 +83,25 @@
     {"id": "C-029", "file": "changes/C-029-external-blocker.md", "status": "done", "depends_on": ["C-028"]},
     {"id": "C-030", "file": "changes/C-030-rules-task.md", "status": "done", "depends_on": ["C-029"]},
     {"id": "C-031", "file": "changes/C-031-automatic-blocker-fix.md", "status": "done", "depends_on": ["C-030"]},
-    {"id": "C-032", "file": "changes/C-032-prompts-and-context-limit.md", "status": "done", "depends_on": ["C-031"]}
+    {"id": "C-032", "file": "changes/C-032-prompts-and-context-limit.md", "status": "done", "depends_on": ["C-031"]},
+    {"id": "C-036", "file": "changes/C-036-security-analyzers.md", "status": "todo", "depends_on": []},
+    {"id": "C-037", "file": "changes/C-037-package-gate-step.md", "status": "todo", "depends_on": ["C-036"]},
+    {"id": "C-038", "file": "changes/C-038-endpoint-access-declared.md", "status": "todo", "depends_on": ["C-037"]},
+    {"id": "C-039", "file": "changes/C-039-asvs-table-check.md", "status": "todo", "depends_on": ["C-038"]},
+    {"id": "C-040", "file": "changes/C-040-asvs-v01-v05.md", "status": "todo", "depends_on": ["C-039"]},
+    {"id": "C-041", "file": "changes/C-041-asvs-v06-v10.md", "status": "todo", "depends_on": ["C-040"]},
+    {"id": "C-042", "file": "changes/C-042-asvs-v11-v17.md", "status": "todo", "depends_on": ["C-041"]},
+    {"id": "C-043", "file": "changes/C-043-security-review.md", "status": "todo", "depends_on": ["C-042"]},
+    {"id": "E05-T001", "file": "E05-T001-keycloak-user-permissions.md", "status": "todo", "depends_on": ["C-043"]},
+    {"id": "E05-T002", "file": "E05-T002-dev-mail.md", "status": "todo", "depends_on": ["E05-T001"]},
+    {"id": "E05-T003", "file": "E05-T003-identity-module.md", "status": "todo", "depends_on": ["E05-T002"]},
+    {"id": "E05-T004", "file": "E05-T004-invite-user.md", "status": "todo", "depends_on": ["E05-T003"]},
+    {"id": "E05-T005", "file": "E05-T005-get-list-users.md", "status": "todo", "depends_on": ["E05-T004"]},
+    {"id": "E05-T006", "file": "E05-T006-disable-enable-user.md", "status": "todo", "depends_on": ["E05-T005"]},
+    {"id": "E05-T007", "file": "E05-T007-update-user.md", "status": "todo", "depends_on": ["E05-T006"]},
+    {"id": "E05-T008", "file": "E05-T008-resend-invitation.md", "status": "todo", "depends_on": ["E05-T007"]},
+    {"id": "E05-T009", "file": "E05-T009-first-tenant-user.md", "status": "todo", "depends_on": ["E05-T008"]},
+    {"id": "E05-T010", "file": "E05-T010-user-e2e.md", "status": "todo", "depends_on": ["E05-T009"]},
+    {"id": "E05-T011", "file": "E05-T011-epic-closure.md", "status": "todo", "depends_on": ["E05-T001", "E05-T002", "E05-T003", "E05-T004", "E05-T005", "E05-T006", "E05-T007", "E05-T008", "E05-T009", "E05-T010"]}
   ]
 }

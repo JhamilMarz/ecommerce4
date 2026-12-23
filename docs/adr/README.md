@@ -19,3 +19,4 @@ Never rewrite an accepted ADR's decision: supersede it with a new one.
 | [0012](0012-context-engineering.md) | Context engineering and serial agent orchestration | Accepted |
 | [0013](0013-module-schema-migrations.md) | Platform module schemas migrated by the host at startup | Accepted |
 | [0014](0014-verifiable-security.md) | Verifiable security level | Accepted |
+| [0015](0015-user-management.md) | Users live in Keycloak, least-privilege management, invitation by email | Accepted |
