@@ -108,7 +108,7 @@
     {"id": "C-046", "file": "changes/C-046-security-event-logging.md", "status": "done", "depends_on": ["C-045"]},
     {"id": "C-047", "file": "changes/C-047-private-paths-in-logs.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-048", "file": "changes/C-048-no-store-responses.md", "status": "done", "depends_on": ["C-047"]},
-    {"id": "C-049", "file": "changes/C-049-keycloak-https.md", "status": "todo", "depends_on": ["E05-T011"]},
+    {"id": "C-049", "file": "changes/C-049-keycloak-https.md", "status": "blocked", "depends_on": ["E05-T011"]},
     {"id": "C-050", "file": "changes/C-050-input-rules.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-051", "file": "changes/C-051-identity-state-cancellation.md", "status": "todo", "depends_on": ["C-050"]},
     {"id": "C-052", "file": "changes/C-052-user-e2e-gaps.md", "status": "todo", "depends_on": ["C-051"]},
@@ -125,6 +125,7 @@
     {"id": "C-063", "file": "changes/C-063-rules-check-removed-tests.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-064", "file": "changes/C-064-cpu-quota-check.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-065", "file": "changes/C-065-packages-check-gaps.md", "status": "todo", "depends_on": ["E05-T011"]},
-    {"id": "C-066", "file": "changes/C-066-asvs-check-gaps.md", "status": "todo", "depends_on": ["E05-T011"]}
+    {"id": "C-066", "file": "changes/C-066-asvs-check-gaps.md", "status": "todo", "depends_on": ["E05-T011"]},
+    {"id": "C-067", "file": "changes/C-067-fix-blocker.md", "status": "todo", "depends_on": []}
   ]
 }
