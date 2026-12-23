@@ -158,6 +158,7 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Context of a retry | gets the gate error, not the previous answer, so it diagnoses again | After E04 |
 | Findings of a blocked task | only those of the last answer survive a resume | After E04 |
 | Stopping a run | Ctrl+C or `run.py --stop`: after the current task; a second Ctrl+C or `--stop --now`: at once, the attempt is undone | Done |
+| CPU of a run | agents, their commands and the gate get half of the threads (`--cpus N` changes it): `run.py` starts again in a systemd user scope with `CPUQuota` in `background.slice`, else `nice` and CPU affinity; the first output line says which. Full rebuild and gate on 12 threads: 98 s without a limit (20 s of them at 95 % CPU or more), 102 s with 6 threads (none), 129 s with 4, 115 s with affinity. Containers are not included (about 0.4 threads on average) | Done |
 | Scheduled retry after the plan limit | the owner starts `run.py` again after the reset time | After E04 |
 | Change of the architecture tests | no agent can do it, so a new rule or a bug in one needs the owner. Design: see "Rules task" below | After E04 |
 | Reuse in another project | paths, stack and commands of this project are in the Python code (`OWNER_ONLY`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |

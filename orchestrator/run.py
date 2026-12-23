@@ -1,6 +1,7 @@
 """Run backlog tasks with agents, one at a time. Design: docs/agent-workflow.md.
 
 Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID | --resume ID] [--max-tasks N] [--max-cost USD]
+                                   [--cpus N]
        python3 orchestrator/run.py --stop [--now]
 """
 
@@ -21,6 +22,7 @@ from typing import IO, NamedTuple
 
 import agents
 import backlog
+import cpu_limit
 import gate
 from agents import AgentResult
 from backlog import Task
@@ -736,8 +738,12 @@ def main(
     root: Path = REPOSITORY_ROOT,
     confirm: Callable[[str], bool] = _confirm,
     release: Callable[[], None] = lambda: None,
+    limit_cpu: Callable[[int | None], None] = lambda _: None,
 ) -> int:
-    """`release` frees what a run leaves behind; it is called only by the run that holds the lock."""
+    """`release` frees what a run leaves behind; it is called only by the run that holds the lock.
+
+    `limit_cpu` receives the value of `--cpus`; it may start the process again, so it is called before anything else.
+    """
     parser = argparse.ArgumentParser(description="Run backlog tasks with agents, one at a time.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dry-run", action="store_true", help="print the next task and its prompt, call no agent")
@@ -752,9 +758,14 @@ def main(
     parser.add_argument(
         "--max-cost", type=float, metavar="USD", help="start no new task once the estimated spend reached USD"
     )
+    parser.add_argument(
+        "--cpus", type=int, metavar="N", help="CPU threads the run may use (default: half of the available ones)"
+    )
     options = parser.parse_args(arguments)
     if options.now and not options.stop:
         parser.error("--now needs --stop")
+    if options.cpus is not None and options.cpus < 1:
+        parser.error("--cpus must be at least 1")
     stop = Stop()
     limits = (options.max_tasks, options.max_cost)
     try:
@@ -763,6 +774,7 @@ def main(
         # A dry run changes nothing, so it also works while a run is active.
         if options.dry_run:
             return run(agent, reviewer, run_gate, root, True, options.once, *limits, stop)
+        limit_cpu(options.cpus)
         # An approval is one task, so there is nothing to finish first: Ctrl+C stops it at once.
         ctrl_c = stop.at_once if options.approve else stop.interrupt
         # The handlers come first: whoever reads the process id from the lock may signal it right away.
@@ -787,4 +799,4 @@ def main(
 
 if __name__ == "__main__":
     # The compiler server outlives the run; free its memory once no task builds anymore.
-    sys.exit(main(release=gate.stop_build_servers))
+    sys.exit(main(release=gate.stop_build_servers, limit_cpu=cpu_limit.apply))

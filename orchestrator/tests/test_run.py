@@ -903,6 +903,32 @@ class RunTests(unittest.TestCase):
         )
         return [sys.executable, "-c", code]
 
+    def test_should_limit_cpu_before_run_approval_and_resume(self):
+        limits = []
+        self.run_main([self.edit()], [GREEN], [APPROVED], limit_cpu=limits.append)
+        self.run_main(arguments=["--approve", "X-1", "--cpus", "3"], limit_cpu=limits.append)
+        self.run_main(arguments=["--resume", "X-1", "--cpus", "99"], limit_cpu=limits.append)
+        self.assertEqual(limits, [None, 3, 99])
+
+    def test_should_limit_cpu_before_anything_else_happens(self):
+        def limit(_):
+            print("CPU limit")
+            self.assertEqual(self.statuses(), ["todo", "todo"])
+            self.assertEqual(self.stop_command()[0], 1)  # No run holds the lock yet.
+
+        _, output = self.run_main([self.edit()], [GREEN], [APPROVED], limit_cpu=limit)
+        self.assertTrue(output.startswith("CPU limit\n"), output)
+
+    def test_should_not_limit_cpu_when_dry_run_or_stop(self):
+        self.run_main(arguments=["--dry-run"], limit_cpu=self.fail)
+        with contextlib.redirect_stdout(io.StringIO()):
+            run.main(["--stop"], root=self.root, limit_cpu=self.fail)
+
+    def test_should_refuse_cpus_below_one(self):
+        for value in ("0", "-2"):
+            with self.subTest(value), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                run.main(["--cpus", value], root=self.root, limit_cpu=self.fail)
+
     def test_should_leave_command_in_group_of_caller_only_when_gate_runs_by_hand(self):
         command = [sys.executable, "-c", "import os; print(os.getpgrp())"]
         own_group = f"{os.getpgrp()}\n"
