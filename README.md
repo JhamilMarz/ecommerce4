@@ -83,4 +83,4 @@ python3 orchestrator/run.py --stop --now    # stop at once and undo the current 
 - It edits code and commits on `main`, never pushes.
 - A task in `approval` state: `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
 - Do not commit by hand while a task is `blocked` or `approval`: the reviewer compares against the last commit.
-- `gate.py` can run at any time, also after manual changes.
+- `gate.py` can run at any time, also after manual changes. Started by hand it has the same CPU limit as a run and shuts down the .NET build servers first; `--cpus N` changes the limit. Inside a run it keeps the limit of the run, and in CI it has none.
