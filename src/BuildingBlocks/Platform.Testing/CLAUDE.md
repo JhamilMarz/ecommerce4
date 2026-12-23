@@ -26,9 +26,10 @@ In-memory RS256 key, no Keycloak, no network. Fixed `Issuer`/`Audience` constant
   - Skew is zero and `NameClaimType` is not `sub`, unlike production. The test host still needs `Platform:Auth` `Authority` and `Audience` set (any valid values).
 
 ### KeycloakFixture
-Real Keycloak with the realm of `deploy/keycloak/platform-realm.json`, ~30 s. Only in tests tagged `[Trait("Category", "E2E")]` (the gate skips them), as `IClassFixture` so other runs never start it. Docker missing → `InvalidOperationException`.
+Real Keycloak with the realm of `deploy/keycloak/platform-realm.json`, ~30 s. Only in tests tagged `[Trait("Category", "E2E")]` (the gate skips them), as `IClassFixture` or `ICollectionFixture` (several classes, one container) so other runs never start it. Docker missing → `InvalidOperationException`.
 - `Image` (must match compose; a test checks it), `BaseAddress`, `Authority`; credentials generated per start: `ProvisionerSecret`, `SuperadminPassword`, `AdminPassword`.
-- `GetUserTokenAsync(user, password)` (client `platform-dev`), `LogInAsync(user, password)` + `RefreshAsync(refreshToken)` (`null` on `invalid_grant`), `GetProvisionerTokenAsync()`, `GetAdminTokenAsync()` (master realm: creates users and adds members; the provisioner cannot).
+- `GetUserTokenAsync(user, password)` (client `platform-dev`), `LogInAsync(user, password)` + `RefreshAsync(refreshToken)` (`null` on `invalid_grant`), `GetProvisionerTokenAsync()` (organizations and tenant users, never `superadmin` or roles: ADR-0015), `GetAdminTokenAsync()` (master realm: everything else).
+- Brute force protection is on: two failed logins of one user within a second lock it for a minute. Use a new user per test that fails a login, never `superadmin`.
 
 ## Not here
 - Test runner (only the xUnit extensibility package is referenced), fixtures of one module (keep in its test project), production helpers (keep in their building block).

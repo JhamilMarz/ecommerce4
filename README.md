@@ -45,14 +45,20 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     dotnet user-secrets set Platform:Auth:Authority "http://localhost:8080/realms/platform" --project src/Host/Platform.Host
     ```
-    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`. Compose imports the realm `platform` from `deploy/keycloak/platform-realm.json` on the first start (an existing realm is not changed; to re-import, remove the Keycloak data with `docker compose -f deploy/docker-compose.yml down -v`, which also drops the databases).
+    Outside Development use `Platform__Auth__Authority` and `Platform__Auth__Audience`; the authority must use `https` there (behind Caddy: `https://<host>/auth/realms/platform`). A missing or invalid value stops the host at startup with a message naming the key. Every endpoint except `/health/*` then needs `Authorization: Bearer <access token>`. Compose imports the realm `platform` from `deploy/keycloak/platform-realm.json` on the first start and never changes an existing realm.
+    - After a change of `platform-realm.json`, import it again in an existing dev stack. This deletes **all** local data (Keycloak users and organizations, and the databases, so no tenant is left without its organization):
+      ```bash
+      docker compose -f deploy/docker-compose.yml down -v
+      docker compose -f deploy/docker-compose.yml up -d
+      ```
     - Add to `deploy/.env` (see `deploy/.env.example`): `KEYCLOAK_PROVISIONER_SECRET` (client secret of `platform-provisioner`) and `KEYCLOAK_SUPERADMIN_PASSWORD` (user `superadmin`, role `platform-admin`). Compose refuses to start without them.
     - Get an access token with the dev client `platform-dev` (password grant, local use only):
       ```bash
       curl -s http://localhost:8080/realms/platform/protocol/openid-connect/token -d grant_type=password -d client_id=platform-dev -d username=superadmin --data-urlencode "password=<KEYCLOAK_SUPERADMIN_PASSWORD>"
       ```
       Send the `access_token` of the answer as `Authorization: Bearer <access token>`. It lives 300 s.
-    - Other clients: `platform-spa` (public, code + PKCE) and `platform-provisioner` (service account that creates organizations).
+    - Other clients: `platform-spa` (public, code + PKCE) and `platform-provisioner` (service account that manages organizations and tenant users, but not `superadmin` or roles).
+    - Repeated failed logins lock a user for a minute or more, also with the right password.
 7. Keycloak Admin API settings `Platform:Keycloak`, used to manage the organizations of tenants: `BaseUrl` (Keycloak as the host reaches it), `Realm`, `ClientId` and `ClientSecret`. `appsettings.Development.json` sets all but the last for the local Keycloak. The host does not start without it, so set it as a user secret, with the `KEYCLOAK_PROVISIONER_SECRET` of `deploy/.env`:
     ```bash
     dotnet user-secrets set Platform:Keycloak:ClientSecret "<KEYCLOAK_PROVISIONER_SECRET>" --project src/Host/Platform.Host

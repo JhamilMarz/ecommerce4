@@ -27,7 +27,7 @@ public sealed class KeycloakFixture : IAsyncLifetime
     /// <summary>Public client with the password grant, for tests.</summary>
     public const string DevClientId = "platform-dev";
 
-    /// <summary>Confidential client of the service account that creates organizations.</summary>
+    /// <summary>Confidential client of the service account that manages organizations and tenant users.</summary>
     public const string ProvisionerClientId = "platform-provisioner";
 
     /// <summary>User with the realm role <c>platform-admin</c>.</summary>
@@ -164,7 +164,7 @@ public sealed class KeycloakFixture : IAsyncLifetime
             },
             cancellationToken);
 
-    /// <summary>Access token of the master realm admin, for the Admin API (create users and so on).</summary>
+    /// <summary>Access token of the master realm admin, for what the provisioner may not do in the Admin API.</summary>
     public Task<string> GetAdminTokenAsync(CancellationToken cancellationToken = default) =>
         RequestTokenAsync(
             "master",

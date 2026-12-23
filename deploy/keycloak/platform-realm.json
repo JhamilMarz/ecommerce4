@@ -3,7 +3,9 @@
   "enabled": true,
   "sslRequired": "external",
   "organizationsEnabled": true,
+  "adminPermissionsEnabled": true,
   "registrationAllowed": false,
+  "bruteForceProtected": true,
   "accessTokenLifespan": 300,
   "internationalizationEnabled": true,
   "supportedLocales": ["en", "es"],
@@ -11,6 +13,18 @@
   "roles": {
     "realm": [
       { "name": "platform-admin", "description": "Platform superadmin: no organization, all tenants." }
+    ]
+  },
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"zoneinfo\",\"displayName\":\"${zoneinfo}\",\"validations\":{\"length\":{\"max\":64}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"roles\",\"displayName\":\"Roles\",\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":true}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
     ]
   },
   "clientScopes": [
@@ -221,7 +235,7 @@
     },
     {
       "clientId": "platform-provisioner",
-      "name": "Platform provisioner (creates organizations)",
+      "name": "Platform provisioner (manages organizations and tenant users)",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -231,6 +245,60 @@
       "serviceAccountsEnabled": true,
       "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "admin-permissions",
+      "name": "Fine-grained admin permissions (ADR-0015)",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": true,
+      "authorizationSettings": {
+        "policies": [
+          {
+            "name": "is-provisioner",
+            "description": "The caller is the service account of the platform",
+            "type": "client",
+            "logic": "POSITIVE",
+            "config": { "clients": "[\"platform-provisioner\"]" }
+          },
+          {
+            "name": "is-not-provisioner",
+            "description": "The caller is any other client",
+            "type": "client",
+            "logic": "NEGATIVE",
+            "config": { "clients": "[\"platform-provisioner\"]" }
+          },
+          {
+            "name": "provisioner-manages-users",
+            "description": "View and manage all users",
+            "type": "scope",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "defaultResourceType": "Users",
+              "resources": "[\"Users\"]",
+              "scopes": "[\"view\",\"manage\"]",
+              "applyPolicies": "[\"is-provisioner\"]"
+            }
+          },
+          {
+            "name": "nobody-manages-superadmin",
+            "description": "Overrides the permission on all users. Both policies are needed: together nobody passes, while is-not-provisioner alone would let every tenant user in",
+            "type": "scope",
+            "logic": "POSITIVE",
+            "decisionStrategy": "UNANIMOUS",
+            "config": {
+              "defaultResourceType": "Users",
+              "resources": "[\"5f0c3a1e-7d42-4b69-9a8e-2c61f4d7b013\"]",
+              "scopes": "[\"view\",\"manage\",\"map-roles\",\"manage-group-membership\",\"impersonate\",\"reset-password\",\"delegate\"]",
+              "applyPolicies": "[\"is-provisioner\",\"is-not-provisioner\"]"
+            }
+          }
+        ]
+      }
     }
   ],
   "users": [
@@ -241,6 +309,7 @@
       "clientRoles": { "realm-management": ["manage-organizations"] }
     },
     {
+      "id": "5f0c3a1e-7d42-4b69-9a8e-2c61f4d7b013",
       "username": "superadmin",
       "enabled": true,
       "email": "superadmin@platform.local",

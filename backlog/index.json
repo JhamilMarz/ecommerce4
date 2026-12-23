@@ -92,7 +92,7 @@
     {"id": "C-041", "file": "changes/C-041-asvs-v06-v10.md", "status": "done", "depends_on": ["C-040"]},
     {"id": "C-042", "file": "changes/C-042-asvs-v11-v17.md", "status": "done", "depends_on": ["C-041"]},
     {"id": "C-043", "file": "changes/C-043-security-review.md", "status": "done", "depends_on": ["C-042"]},
-    {"id": "E05-T001", "file": "E05-T001-keycloak-user-permissions.md", "status": "todo", "depends_on": ["C-043"]},
+    {"id": "E05-T001", "file": "E05-T001-keycloak-user-permissions.md", "status": "done", "depends_on": ["C-043"]},
     {"id": "E05-T002", "file": "E05-T002-dev-mail.md", "status": "todo", "depends_on": ["E05-T001"]},
     {"id": "E05-T003", "file": "E05-T003-identity-module.md", "status": "todo", "depends_on": ["E05-T002"]},
     {"id": "E05-T004", "file": "E05-T004-invite-user.md", "status": "todo", "depends_on": ["E05-T003"]},
