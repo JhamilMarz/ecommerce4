@@ -37,6 +37,10 @@ Copy the **golden slice** named in the module `CLAUDE.md`; do not invent new str
 - Pipeline behaviors constrain `TResponse : IFailureFactory<TResponse>`, so they build a failed `Result` or `Result<T>` without reflection.
 - Endpoints return `result.ToProblem()`, never their own `TypedResults.Problem` (`instance` and `traceId` would be missing). The host gets exception handling from `UsePlatformWeb`; its own `IExceptionHandler` never runs.
 
+## Input and external calls
+- Free text stored in PostgreSQL rejects control characters in the validator (`VALIDATION.INVALID_FORMAT`) and in the domain (`Tenant.HasNoControlCharacters`); U+0000 otherwise ends in 500.
+- An operation of several Keycloak calls: from the first step that must not stay half done, use `CancellationToken.None`, undo it on any failure (also a timeout: Keycloak may have executed the call), and log an `Error` with ids only when the undo fails. Example: `KeycloakTenantUsers.JoinAsync`.
+
 ## Persistence
 - EF Core + Npgsql. Reads: `AsNoTracking`, project to DTOs in the query. Dapper only with a justified hot path.
 - List endpoints are always paged: `page`/`pageSize` query parameters, `this.AddPageRequestRules()` in the validator, `ToPageAsync` on a query with a total order; response `Page<T>`.

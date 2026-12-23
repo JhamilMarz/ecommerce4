@@ -3,7 +3,7 @@
 Decisions behind this document: [docs/adr](adr/README.md). "(planned, E<nn>)" marks what is not built yet, see [roadmap.md](roadmap.md).
 
 ## Containers (single VPS, docker compose)
-Target picture. Today `deploy/docker-compose.yml` runs only `postgres` and `keycloak` for development, and `Platform.Host` runs on the developer machine. Caddy and the production compose are planned (E11), `products-api` too (E09).
+Target picture. Today `deploy/docker-compose.yml` runs only `postgres`, `keycloak` and `mailpit` (development only: catches every email of Keycloak) for development, and `Platform.Host` runs on the developer machine. Caddy and the production compose are planned (E11), `products-api` too (E09).
 ```
                  ┌──────────── Caddy (TLS, reverse proxy, ~30 MB) ────────────┐
  Browser/SPA ───►│  /auth/*  → keycloak     /api/*  → platform-api            │
@@ -24,7 +24,7 @@ CLAUDE.md                     L0 context (always loaded)
 docs/                         vision, architecture, conventions, errors, roadmap, agent-workflow, adr/
 backlog/                      tasks for agents (see docs/agent-workflow.md)
 orchestrator/                 Python runner for serial agents
-.claude/                      skills/ and agents/ (implementer, reviewer)
+.claude/                      skills/ and agents/ (implementer, reviewer, security-reviewer)
 src/
   BuildingBlocks/
     Platform.SharedKernel/    Result, Error, ValidationError, Money (planned: entity base, domain events)
@@ -40,7 +40,7 @@ src/
     Platform.Testing/         PostgreSQL and Keycloak Testcontainers fixtures, fake JWT issuer (FakeJwtIssuer)
                               API and rules per block: src/BuildingBlocks/*/CLAUDE.md
   Modules/
-    Tenants/                  (planned: Identity E05, Access E06, Currencies E07, Audit and Diagnostics E10)
+    Tenants/, Identity/       (planned: Access E06, Currencies E07, Audit and Diagnostics E10)
       Platform.Modules.X/             internal implementation (+ CLAUDE.md)
       Platform.Modules.X.Contracts/   public DTOs and integration events (only thing other modules may reference)
   Host/Platform.Host/         composition root of platform-api
@@ -53,7 +53,7 @@ deploy/                       docker-compose.yml, env template, postgres/init, k
 | Module | Responsibility |
 |---|---|
 | Tenants | Tenant lifecycle (create, get, list, suspend, activate), settings (locale, time zone, local currency, reference currency), Keycloak organization provisioning. |
-| Identity (planned, E05) | Users of a tenant through the Keycloak Admin API (invite, disable). |
+| Identity | Users of a tenant through the Keycloak Admin API (invite by email, send again, get, list, update, disable, enable); the platform admin invites the first user of a tenant. No database schema (ADR-0015). |
 | Access (planned, E06) | Permission catalog (from module manifests), tenant roles, user-role assignments (synced to Keycloak), tenant menus, internal permission map endpoint. |
 | Currencies (planned, E07) | ISO 4217 catalog, daily exchange rates per tenant (reference → local). |
 | Audit (planned, E10) | Query of platform audit entries. Writing will be done by `Platform.Persistence` (E08). |
@@ -70,7 +70,8 @@ Platform.Modules.Tenants/
   Persistence/                  DbContext, design-time factory, configurations, Migrations/
 ```
 - Everything `internal` except the module entry point. Cross-module access only through `.Contracts` (DTOs, integration events) — enforced by architecture tests.
-- Each module owns one Postgres schema in the platform database; no cross-schema joins.
+- A module with data owns one Postgres schema in the platform database; no cross-schema joins. Identity has none: users live only in Keycloak (ADR-0015).
+- Identity: routes under `/api/identity/users` for tenant users with a permission (tenant from the token); `/api/identity/tenants/{tenantId}/users` for the platform admin.
 - Tenants: routes under `/api/tenants` for the platform admin; `/api/tenants/current/settings` for tenant users with a permission. The tenant id is the Keycloak organization id. Suspending disables the organization (ADR-0003).
 
 ## Request flow and authorization (no call to the platform per request)
@@ -84,11 +85,11 @@ SPA ─ Bearer JWT ───────► products-api
         └ permissions = token `roles` → role→permissions map of the tenant
              (HybridCache in memory, TTL 5 min; miss → `IPermissionSource`: in platform-api the Access module (E06), in a product 1 call to platform /internal (E09))
 ```
-- Token claims: `sub` (user id), `organization` (`{"<tenant key>": {"id": "<tenant id>"}}`, ADR-0003), `roles` (tenant role ids), `locale`, `zoneinfo`. **No permission list in the token.**
+- Token claims: `sub` (user id), `organization` (`{"<tenant key>": {"id": "<tenant id>"}}`, ADR-0003), `roles` (tenant role ids; mapper planned, E06), `locale`, `zoneinfo`. **No permission list in the token.**
 - Access module is the source of truth for role assignments and syncs them to a Keycloak user attribute mapped into `roles`.
 - Changes become effective within the access token lifetime (5 min) + cache TTL (5 min).
 - Service-to-service: Keycloak client credentials, token cached until shortly before expiry, `/internal/*` endpoints only.
-- Keycloak Admin API (`Platform.Keycloak`): only for management operations, such as creating or suspending a tenant.
+- Keycloak Admin API (`Platform.Keycloak`): only for management operations, such as creating or suspending a tenant, or managing its users.
 - Product services register their **manifest** (permissions, menu items) once at startup via an idempotent upsert.
 
 ## Data

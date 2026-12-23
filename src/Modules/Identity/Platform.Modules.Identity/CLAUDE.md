@@ -14,7 +14,7 @@ Users of the tenants. Rules: [docs/architecture.md](../../../../docs/architectur
 ## Keycloak
 Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) and `Platform:Identity` (`PlatformIdentityOptions`: client, redirect URI and lifetime of the invitation).
 
-- `TenantUser` and `NewTenantUser` hold personal data: log ids only.
+- `TenantUser`, `NewTenantUser` and `TenantUserProfile` hold personal data: log ids only.
 - `TimeZone` is editable by the user in Keycloak: treat it as untrusted.
 - Lists have `HasMore`, no total.
 - `PUT users/{id}`: send the email with the attributes, or Keycloak clears it. Attributes are replaced as a whole: read `users/{id}` and send the others back (`UpdateAsync`). A body with only `enabled` keeps every field.
