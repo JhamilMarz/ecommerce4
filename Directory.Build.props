@@ -10,6 +10,8 @@
 
   <PropertyGroup>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <!-- ADR-0014: every .NET security analyzer rule, as errors (TreatWarningsAsErrors). -->
+    <AnalysisModeSecurity>All</AnalysisModeSecurity>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <!-- Required for IDE0005 (unused usings) to run in command-line builds. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

@@ -84,7 +84,7 @@
     {"id": "C-030", "file": "changes/C-030-rules-task.md", "status": "done", "depends_on": ["C-029"]},
     {"id": "C-031", "file": "changes/C-031-automatic-blocker-fix.md", "status": "done", "depends_on": ["C-030"]},
     {"id": "C-032", "file": "changes/C-032-prompts-and-context-limit.md", "status": "done", "depends_on": ["C-031"]},
-    {"id": "C-036", "file": "changes/C-036-security-analyzers.md", "status": "todo", "depends_on": []},
+    {"id": "C-036", "file": "changes/C-036-security-analyzers.md", "status": "done", "depends_on": []},
     {"id": "C-037", "file": "changes/C-037-package-gate-step.md", "status": "todo", "depends_on": ["C-036"]},
     {"id": "C-038", "file": "changes/C-038-endpoint-access-declared.md", "status": "todo", "depends_on": ["C-037"]},
     {"id": "C-039", "file": "changes/C-039-asvs-table-check.md", "status": "todo", "depends_on": ["C-038"]},
