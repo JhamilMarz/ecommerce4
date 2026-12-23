@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Platform.Modules.Identity.Contracts/Platform.Modules.Identity.Contracts.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/Platform.Auth/Platform.Auth.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/Platform.Keycloak/Platform.Keycloak.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/Platform.Web/Platform.Web.csproj" />
   </ItemGroup>

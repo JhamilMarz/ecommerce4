@@ -95,7 +95,7 @@
     {"id": "E05-T001", "file": "E05-T001-keycloak-user-permissions.md", "status": "done", "depends_on": ["C-043"]},
     {"id": "E05-T002", "file": "E05-T002-dev-mail.md", "status": "done", "depends_on": ["E05-T001"]},
     {"id": "E05-T003", "file": "E05-T003-identity-module.md", "status": "done", "depends_on": ["E05-T002"]},
-    {"id": "E05-T004", "file": "E05-T004-invite-user.md", "status": "blocked", "depends_on": ["E05-T003"]},
+    {"id": "E05-T004", "file": "E05-T004-invite-user.md", "status": "done", "depends_on": ["E05-T003"]},
     {"id": "E05-T005", "file": "E05-T005-get-list-users.md", "status": "todo", "depends_on": ["E05-T004"]},
     {"id": "E05-T006", "file": "E05-T006-disable-enable-user.md", "status": "todo", "depends_on": ["E05-T005"]},
     {"id": "E05-T007", "file": "E05-T007-update-user.md", "status": "todo", "depends_on": ["E05-T006"]},

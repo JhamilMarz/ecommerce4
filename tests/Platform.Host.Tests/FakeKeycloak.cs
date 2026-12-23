@@ -7,10 +7,10 @@ using System.Web;
 namespace Platform.Host.Tests;
 
 /// <summary>
-/// Replaces the HTTP handler of the Keycloak clients: the token endpoint and the organizations of the Admin API, in
-/// memory. Everything above the handler is the real code of the host.
+/// Replaces the HTTP handler of the Keycloak clients: the token endpoint and the organizations and users of the
+/// Admin API, in memory. Everything above the handler is the real code of the host.
 /// </summary>
-public sealed class FakeKeycloak : HttpMessageHandler
+public sealed partial class FakeKeycloak : HttpMessageHandler
 {
     private readonly ConcurrentQueue<string> _creations = new();
     private readonly ConcurrentQueue<Guid> _organizationRequests = new();
@@ -39,6 +39,10 @@ public sealed class FakeKeycloak : HttpMessageHandler
     {
         ArgumentNullException.ThrowIfNull(request);
         var uri = request.RequestUri!;
+        if (await UsersAsync(request, cancellationToken) is { } answer)
+        {
+            return answer;
+        }
 
         return (request.Method.Method, uri.AbsolutePath) switch
         {

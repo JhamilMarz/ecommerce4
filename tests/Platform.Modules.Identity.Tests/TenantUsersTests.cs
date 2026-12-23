@@ -2,6 +2,10 @@ using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Platform.Modules.Identity.Users;
 
 namespace Platform.Modules.Identity.Tests;
@@ -165,9 +169,12 @@ public sealed class TenantUsersTests
                 ["Platform:Keycloak:Realm"] = "platform",
                 ["Platform:Keycloak:ClientId"] = "platform-provisioner",
                 ["Platform:Keycloak:ClientSecret"] = "stub",
+                ["Platform:Identity:InvitationClientId"] = "platform-spa",
+                ["Platform:Identity:InvitationRedirectUri"] = "https://app.test/",
             })
             .Build();
         services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton<IHostEnvironment>(new HostingEnvironment());
         new IdentityModule().AddServices(services, configuration);
         using var provider = services.BuildServiceProvider();
 
@@ -195,7 +202,10 @@ public sealed class TenantUsersTests
         {
             _status = status;
             _body = body;
-            Users = new KeycloakTenantUsers(new HttpClient(this) { BaseAddress = new Uri(Base) });
+            Users = new KeycloakTenantUsers(
+                new HttpClient(this) { BaseAddress = new Uri(Base) },
+                Options.Create(new PlatformIdentityOptions()),
+                NullLogger<KeycloakTenantUsers>.Instance);
         }
 
         public KeycloakTenantUsers Users { get; }

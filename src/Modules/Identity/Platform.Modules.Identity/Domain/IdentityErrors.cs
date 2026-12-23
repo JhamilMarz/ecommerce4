@@ -1,0 +1,9 @@
+using Platform.SharedKernel.Results;
+
+namespace Platform.Modules.Identity.Domain;
+
+/// <summary>Expected failures of the module. Codes are a contract with clients: never rename or reuse one.</summary>
+internal static class IdentityErrors
+{
+    public static readonly Error EmailTaken = Error.Conflict("IDENTITY.EMAIL_TAKEN", "Email already in use");
+}

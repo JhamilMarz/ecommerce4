@@ -25,7 +25,38 @@ internal interface ITenantUsers
         int page,
         int pageSize,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Creates a pending user (no credential yet) in a tenant. When it throws, the user may stay without a tenant;
+    /// the next call with this email completes it, for any tenant.
+    /// </summary>
+    /// <param name="tenantId">Tenant of the caller.</param>
+    /// <param name="user">Data of the user.</param>
+    /// <param name="cancellationToken">Cancels the call until the user starts to join the tenant.</param>
+    /// <returns>Id of the user, or null when the email belongs to a user that this call must not touch.</returns>
+    Task<Guid?> AddAsync(Guid tenantId, NewTenantUser user, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Emails a pending user the link to set a credential and verify the address. The caller has checked that the
+    /// user belongs to its tenant.
+    /// </summary>
+    /// <param name="userId">Id of the user.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    Task SendInvitationAsync(Guid userId, CancellationToken cancellationToken);
 }
+
+/// <summary>Validated data of a user to create. Holds personal data: never log it.</summary>
+/// <param name="Email">Email, also the username.</param>
+/// <param name="FirstName">First name.</param>
+/// <param name="LastName">Last name.</param>
+/// <param name="Locale">Language.</param>
+/// <param name="TimeZone">Time zone, an IANA id.</param>
+internal sealed record NewTenantUser(
+    string Email,
+    string FirstName,
+    string LastName,
+    string Locale,
+    string TimeZone);
 
 /// <summary>A user of a tenant. Holds personal data: never log it.</summary>
 /// <param name="Id">User id, the claim <c>sub</c>.</param>

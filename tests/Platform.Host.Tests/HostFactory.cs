@@ -44,6 +44,8 @@ public sealed class HostFactory : WebApplicationFactory<Program>
             builder.UseSetting("Platform:Keycloak:Realm", "platform");
             builder.UseSetting("Platform:Keycloak:ClientId", "fake-client");
             builder.UseSetting("Platform:Keycloak:ClientSecret", "fake-value");
+            builder.UseSetting("Platform:Identity:InvitationClientId", "fake-spa");
+            builder.UseSetting("Platform:Identity:InvitationRedirectUri", "https://fake-spa.test/");
             builder.ConfigureTestServices(services => services.TrustFakeJwtIssuer(Issuer));
         }
         else

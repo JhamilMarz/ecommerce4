@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Platform.Auth;
 using Platform.Testing;
@@ -22,11 +24,17 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
     /// <summary>Role with <c>tenants.settings.update</c> in every tenant.</summary>
     public static readonly Guid SettingsEditorRole = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
+    /// <summary>Role with <c>identity.users.invite</c> in every tenant.</summary>
+    public static readonly Guid UserInviterRole = Guid.Parse("33333333-3333-3333-3333-333333333333");
+
     private readonly HostFactory _factory = new();
     private WebApplicationFactory<Program>? _host;
     private NpgsqlDataSource? _database;
 
     public FakeKeycloak Keycloak { get; } = new();
+
+    /// <summary>What the host logged since it started.</summary>
+    public RecordedLogs Logs { get; } = new();
 
     /// <summary>Database <c>platform</c>, to arrange and check rows with SQL.</summary>
     public NpgsqlDataSource Database => _database!;
@@ -38,6 +46,9 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
         _host = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("ConnectionStrings:Platform", connectionString);
+            builder.ConfigureLogging(logging => logging
+                .AddProvider(Logs)
+                .AddFilter<RecordedLogs>(null, LogLevel.Trace));
             builder.ConfigureTestServices(services =>
             {
                 // The host has no permission source until E06.
@@ -65,6 +76,7 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
         }
 
         Keycloak.Dispose();
+        Logs.Dispose();
     }
 
     public HttpClient CreateAnonymousClient() => _host!.CreateClient();
@@ -115,6 +127,7 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
                 {
                     [SettingsReaderRole] = new HashSet<string> { "tenants.settings.read" },
                     [SettingsEditorRole] = new HashSet<string> { "tenants.settings.update" },
+                    [UserInviterRole] = new HashSet<string> { "identity.users.invite" },
                 });
     }
 }

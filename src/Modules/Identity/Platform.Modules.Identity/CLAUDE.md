@@ -7,18 +7,25 @@ Users of the tenants. Rules: [docs/architecture.md](../../../../docs/architectur
 - Every call takes the tenant id from `ICurrentUser`, never from the request. Every operation on one user first reads it with `FindAsync`; null = not found.
 - Not tenants (Tenants), roles or permissions of users (Access).
 - Contracts and events published or consumed: none yet.
+- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409).
+- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`).
 
 ## Keycloak
-Features use `Users/ITenantUsers`, never HTTP. Settings `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) are required at startup.
+Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) and `Platform:Identity` (`PlatformIdentityOptions`: client, redirect URI and lifetime of the invitation).
 
-- `TenantUser` holds personal data: log ids only.
+- `TenantUser` and `NewTenantUser` hold personal data: log ids only.
 - `TimeZone` is editable by the user in Keycloak: treat it as untrusted.
 - Lists have `HasMore`, no total.
-
-Errors and permissions go in `Domain/`.
+- `PUT users/{id}`: send the email with the attributes, or Keycloak clears it. Attributes are replaced as a whole.
+- Never put a user in a second organization: Keycloak allows it. `AddAsync` checks again after joining, because of parallel invitations. From the join on it ignores cancellation, and any failure removes the membership.
+- `AddAsync` adopts the user a failed invitation left (same email, pending, enabled, no organization); any other existing email is taken.
 
 ## Golden slice
-none yet
+`Features/InviteUser` (`POST /api/identity/users`). Copy with it:
+- `IdentityModule`: one validator line in `AddServices`, one `Map<Feature>()` in `MapEndpoints`.
+- User data in a request: rules of `Features/UserRules.cs`, as strict as the user profile of Keycloak.
+- Handler tests: `tests/Platform.Modules.Identity.Tests/Features/InviteUser` (stub `ITenantUsers`). HTTP calls: `TenantUsers*Tests`.
+- Endpoint tests: `tests/Platform.Host.Tests/Identity` (`PlatformApi` fixture: real host, `FakeKeycloak`, `Logs`), with the table of invalid fields and the check that logs have no personal data.
 
 ## Test
-`dotnet test tests/Platform.Modules.Identity.Tests` (stub `HttpMessageHandler`, no Docker).
+`dotnet test tests/Platform.Modules.Identity.Tests` (stubs, no Docker).

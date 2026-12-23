@@ -59,12 +59,13 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
       Send the `access_token` of the answer as `Authorization: Bearer <access token>`. It lives 300 s.
     - Other clients: `platform-spa` (public, code + PKCE) and `platform-provisioner` (service account that manages organizations and tenant users, but not `superadmin` or roles).
     - Repeated failed logins lock a user for a minute or more, also with the right password.
-7. Keycloak Admin API settings `Platform:Keycloak`, used to manage the organizations of tenants: `BaseUrl` (Keycloak as the host reaches it), `Realm`, `ClientId` and `ClientSecret`. `appsettings.Development.json` sets all but the last for the local Keycloak. The host does not start without it, so set it as a user secret, with the `KEYCLOAK_PROVISIONER_SECRET` of `deploy/.env`:
+7. Keycloak Admin API settings `Platform:Keycloak`, used to manage the organizations and users of tenants: `BaseUrl` (Keycloak as the host reaches it), `Realm`, `ClientId` and `ClientSecret`. `appsettings.Development.json` sets all but the last for the local Keycloak. The host does not start without it, so set it as a user secret, with the `KEYCLOAK_PROVISIONER_SECRET` of `deploy/.env`:
     ```bash
     dotnet user-secrets set Platform:Keycloak:ClientSecret "<KEYCLOAK_PROVISIONER_SECRET>" --project src/Host/Platform.Host
     ```
     Outside Development use the environment variables `Platform__Keycloak__BaseUrl`, `Platform__Keycloak__Realm`, `Platform__Keycloak__ClientId` and `Platform__Keycloak__ClientSecret`. A missing or invalid value stops the host at startup with a message naming the key.
-8. Hosts with tenant schemas (products) run a migration pass over known tenants at startup. Switch it off with `Platform:MultiTenancy:MigrateOnStartup` = `false` (environment variable `Platform__MultiTenancy__MigrateOnStartup`). Default `true`; `Platform.Host` has no tenant schemas, so it does nothing there.
+8. Invitation settings `Platform:Identity` (not secrets): `InvitationClientId` (client of the realm the invited user continues to), `InvitationRedirectUri` (where the link of the email ends; the client must allow it, and it must use `https` outside Development) and `InvitationLifetime` (how long the link works, default `1.00:00:00` = 24 h, from 1 minute to 30 days). `appsettings.Development.json` sets the first two for the local Keycloak. Outside Development use the environment variables `Platform__Identity__InvitationClientId`, `Platform__Identity__InvitationRedirectUri` and `Platform__Identity__InvitationLifetime`. A missing or invalid value stops the host at startup with a message naming the key.
+9. Hosts with tenant schemas (products) run a migration pass over known tenants at startup. Switch it off with `Platform:MultiTenancy:MigrateOnStartup` = `false` (environment variable `Platform__MultiTenancy__MigrateOnStartup`). Default `true`; `Platform.Host` has no tenant schemas, so it does nothing there.
 
 ## Orchestrator (agents)
 
