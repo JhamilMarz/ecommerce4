@@ -1,0 +1,3 @@
+# Packages without a license expression, accepted after reading their license file: `package reason`.
+Mediator.Abstractions MIT in its LICENSE file (read for 3.0.2, Copyright Martin Othamar)
+Mediator.SourceGenerator MIT in its LICENSE file (read for 3.0.2, Copyright Martin Othamar)

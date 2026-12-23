@@ -104,7 +104,7 @@ loop: pick first `todo` task whose depends_on are all `done`
                prompt = task file + agent rules, limited --allowedTools, turn and spend caps
   paths: changes only in Allowed paths (index.json and inbox.jsonl included), else fail
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
-  gate: context (sizes, secrets) → build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
+  gate: context (sizes, secrets) → build (no warnings) → packages (vulnerabilities, licenses) → format check → tests (with architecture tests) → coverage → orchestrator tests
      1 to 3 failed tests run once more; if they pass, the gate continues and each one goes to the inbox as flaky
   rules task: rules check, the tests and fixtures of HEAD against the new rules
      fail → feed back only the relevant error lines (trimmed) and the end of the previous answer, retry ≤ 2
@@ -189,6 +189,7 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Findings inbox and triage | `backlog/inbox.jsonl`, triage task per epic | Done |
 | Context size checks | gate step `context` (`orchestrator/checks.py`): root `CLAUDE.md` ≤ 80 lines, other `CLAUDE.md` under `src/` and `samples/` ≤ 40, task files of `todo` tasks ≤ 60 | Done |
 | Secret scan | same gate step: private key header, AWS key id, JWT, literal `Password=`/`password:`/`secret` value in tracked or new files; accepted findings in `orchestrator/secret_allowlist.txt` (`path reason`) | Done |
+| Vulnerable packages and licenses | gate step `packages` (`orchestrator/packages_check.py`), after `build`. Licenses, always: every resolved package of the solution has an expression of MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or PostgreSQL, else it is in `orchestrator/license_allowlist.txt` (`package reason`). Vulnerabilities of any severity, direct or transitive: when `CI` is set, or `Directory.Packages.props` or a `*.csproj` differs from `HEAD` (needs the network). When that command cannot run, the step fails in CI and prints one line elsewhere | Done |
 | Whole modules in `Context` | the validator limits each `**` pattern ([Task file](#task-file-backloge04-t002-create-tenantmd)); the `new-task` skill asks for the golden slice and exact files | Done |
 | Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
 | Notifications | the owner reads the output of `run.py` | Not handled |

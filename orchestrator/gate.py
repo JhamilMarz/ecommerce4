@@ -18,6 +18,7 @@ from typing import NamedTuple
 import checks
 import coverage_check
 import cpu_limit
+import packages_check
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 SOLUTION = "Platform.slnx"
@@ -233,9 +234,19 @@ def _check_context(_: Runner, root: Path) -> tuple[bool, list[str]]:
     return True, []
 
 
+def _check_packages(runner: Runner, root: Path) -> tuple[bool, list[str]]:
+    passed, lines = packages_check.check(runner, root, bool(os.environ.get("CI")))
+    if passed:
+        for line in lines:
+            print(f"packages: {line}", flush=True)
+    return passed, lines
+
+
 STEPS = (
     ("context", _check_context),
     ("build", _command_step(["dotnet", "build", SOLUTION, "--nologo", "-warnaserror"], trim_diagnostics)),
+    # After the build: it reads what the restore resolved.
+    ("packages", _check_packages),
     ("format", _command_step(["dotnet", "format", SOLUTION, "--verify-no-changes", "--no-restore"], trim_diagnostics)),
     # The solution includes the architecture tests, so they have no step of their own.
     ("tests", _run_tests),
@@ -246,8 +257,9 @@ STEPS = (
     ),
 )
 
-# Leaves room for the line of the CPU limit and the step lines, so that everything printed fits in MAX_LINES.
-MAX_OUTPUT_LINES = MAX_LINES - 1 - len(STEPS) - MAX_RERUN_TESTS
+# Leaves room for the lines of the CPU limit and of the packages step, and for the step lines,
+# so that everything printed fits in MAX_LINES.
+MAX_OUTPUT_LINES = MAX_LINES - 2 - len(STEPS) - MAX_RERUN_TESTS
 
 
 def run_gate(

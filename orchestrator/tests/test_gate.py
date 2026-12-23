@@ -81,7 +81,7 @@ Ran 3 tests in 0.001s
 FAILED (failures=1)
 """
 
-STEP_NAMES = ["context", "build", "format", "tests", "coverage", "orchestrator tests"]
+STEP_NAMES = ["context", "build", "packages", "format", "tests", "coverage", "orchestrator tests"]
 
 
 class FakeRunner:
@@ -112,7 +112,8 @@ class FakeRunner:
                 f'<line number="1" hits="{self.hits}" /></class></coverage>',
                 encoding="utf-8",
             )
-        return 0, "noise"
+        # An empty `git status`: no package file changed, so the gate does not scan.
+        return 0, "" if name == "status" else "noise"
 
 
 class GateTests(unittest.TestCase):
@@ -120,6 +121,11 @@ class GateTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
+        (self.root / gate.SOLUTION).write_text("<Solution />", encoding="utf-8")
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CI", None)
 
     def run_gate(self, runner: FakeRunner) -> gate.GateResult:
         self.passed_steps: list[str] = []
@@ -130,14 +136,40 @@ class GateTests(unittest.TestCase):
         result = self.run_gate(runner)
         self.assertEqual(gate.GateResult(True, None, ""), result)
         self.assertEqual(STEP_NAMES, self.passed_steps)
-        self.assertEqual(["build", "format", "test", "-m"], runner.executed)
+        self.assertEqual(["build", "status", "format", "test", "-m"], runner.executed)
+
+    def test_should_fail_after_build_when_packages_check_fails(self):
+        (self.root / gate.SOLUTION).unlink()
+        runner = FakeRunner()
+        result = self.run_gate(runner)
+        self.assertEqual((False, "packages"), (result.passed, result.step))
+        self.assertEqual(["build", "status"], runner.executed)
+
+    def test_should_print_one_line_when_vulnerability_check_did_not_run(self):
+        runner = FakeRunner()
+
+        def run(command: list[str], directory: Path) -> tuple[int, str]:
+            if command[1] == "status":
+                return 0, " M Directory.Packages.props"
+            if command[1] == "list":
+                return 1, "no network\nmore"
+            return runner(command, directory)
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = gate.run_gate(run, self.root)
+        self.assertTrue(result.passed)
+        self.assertEqual(
+            ["packages: the vulnerability check did not run: `dotnet list package` exited with 1: no network"],
+            output.getvalue().splitlines(),
+        )
 
     def test_should_stop_at_first_failure_when_a_command_fails(self):
         cases = {
             "build": ("build", ["build"]),
-            "format": ("format", ["build", "format"]),
-            "test": ("tests", ["build", "format", "test"]),
-            "-m": ("orchestrator tests", ["build", "format", "test", "-m"]),
+            "format": ("format", ["build", "status", "format"]),
+            "test": ("tests", ["build", "status", "format", "test"]),
+            "-m": ("orchestrator tests", ["build", "status", "format", "test", "-m"]),
         }
         for command, (step, executed) in cases.items():
             with self.subTest(step):
@@ -283,8 +315,8 @@ class GateTests(unittest.TestCase):
         code, lines = self.run_main(FakeRunner({"-m": f"F\n{failure}"}))
         self.assertEqual(1, code)
         self.assertLessEqual(len(lines), 60)
-        self.assertEqual("orchestrator tests: FAILED", lines[5])
-        self.assertEqual("... 451 more lines", lines[-1])
+        self.assertEqual("orchestrator tests: FAILED", lines[6])
+        self.assertEqual("... 453 more lines", lines[-1])
 
     def test_should_report_failure_when_command_does_not_exist(self):
         code, output = gate.run_command(["command-that-does-not-exist"], self.root)
