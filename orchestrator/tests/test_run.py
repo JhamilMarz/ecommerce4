@@ -917,10 +917,12 @@ class RunTests(RunTestCase):
     def dotnet(self, *results):
         """A command runner with a real git and the given results of `dotnet test`."""
         results = iter(results)
+        self.copies = []
 
         def run_command(command, directory):
             if command[0] == "git":
                 return gate.run_in_own_session(command, directory)
+            self.copies.append(directory)
             result = next(results)
             return result() if callable(result) else result
 
@@ -929,8 +931,10 @@ class RunTests(RunTestCase):
     PASSES = (0, "  Passed T.Should_Detect [1 ms]")
     FAILS = (1, "  Failed T.Should_Detect [1 ms]\n  Error Message:\n   not detected\n")
 
-    def assert_no_worktree(self):
-        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+    def assert_no_copy(self):
+        self.assertTrue(self.copies)
+        for copy in self.copies:
+            self.assertFalse(copy.parent.exists())
 
     def test_should_retry_rules_task_when_old_tests_fail_with_new_rules(self):
         self.add_rules_task()
@@ -946,7 +950,7 @@ class RunTests(RunTestCase):
         self.assertIn("it may not relax a rule", self.review_prompts[0])
         self.assertIn("+valid", self.review_prompts[0])
         self.assertIn("It may not relax a rule", self.prompts[0])
-        self.assert_no_worktree()
+        self.assert_no_copy()
 
     def test_should_block_rules_task_when_every_attempt_relaxes_a_rule(self):
         self.add_rules_task()
@@ -993,12 +997,12 @@ class RunTests(RunTestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("X-1: rules check: 1 tests", output)
 
-    def test_should_undo_attempt_and_remove_worktree_when_stopped_at_once_during_rules_check(self):
+    def test_should_undo_attempt_and_remove_copy_when_stopped_at_once_during_rules_check(self):
         self.add_rules_task()
         command = self.dotnet(self.signalled(signal.SIGTERM, result=self.PASSES))
         code, output = self.run_main([self.rules_edit()], [GREEN], arguments=[], run_command=command)
         self.assert_undone(code, output)
-        self.assert_no_worktree()
+        self.assert_no_copy()
 
     def assert_retried(self, path):
         self.run_main([self.blocking(path, f"src/{number}.txt") for number in range(3)], [RED] * 3)

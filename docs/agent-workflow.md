@@ -64,7 +64,7 @@ Change tasks use the same format with `epic: changes`, live in `backlog/changes/
 ### Rules task
 A task with `rules: true` in the front matter adds or fixes architecture rules. The danger is an agent that relaxes a rule to pass its own code, so the two are separate:
 - It changes only `tests/Platform.Architecture.Tests/`, and no other task changes that folder. The validator and the path check of a running task enforce both.
-- After the gate, the step `rules check` (`orchestrator/rules_check.py`) runs the tests (`*Tests.cs`) and `Fixtures/` of `HEAD` against every other file of the folder as the task leaves it, in a temporary git worktree. Each test that passed with the old rules must run and pass with the new ones, so a violation that was detected before is still detected. A test that does not compile or is left out is a failure, and a failure is a failed attempt.
+- After the gate, the step `rules check` (`orchestrator/rules_check.py`) runs the tests (`*Tests.cs`) and `Fixtures/` of `HEAD` against every other file of the folder as the task leaves it, in a temporary copy of `HEAD` (`git archive`). Each test that passed with the old rules must run and pass with the new ones, so a violation that was detected before is still detected. A test that does not compile or is left out is a failure, and a failure is a failed attempt.
 - No tests in `HEAD` (new project): there is nothing to compare, the check passes and says so. The first epic creates the folder with a rules task before the first module.
 - The prompts of both agents say that the task may not relax a rule. The reviewer also rejects a removed or weakened test or fixture, which the check cannot see.
 

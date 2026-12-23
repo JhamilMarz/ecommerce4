@@ -70,16 +70,15 @@ class RulesCheckTests(unittest.TestCase):
         return code, "\n".join(lines)
 
     def check(self):
-        """Run the check; it must leave no worktree behind and not change the working tree."""
+        """Run the check; it must leave no copy behind and not change the working tree."""
         before = self.git("status", "--porcelain")
         try:
             return rules_check.check(self.root, self.runner)
         finally:
             self.assertEqual(self.git("status", "--porcelain"), before)
-            self.assert_no_worktree()
+            self.assert_no_copy()
 
-    def assert_no_worktree(self):
-        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+    def assert_no_copy(self):
         for tree in self.trees:
             self.assertFalse(tree.parent.exists())
             self.assertFalse(tree.is_relative_to(self.root))
@@ -153,7 +152,7 @@ class RulesCheckTests(unittest.TestCase):
         self.assertIn("nothing to compare", lines[0])
         self.assertEqual(self.trees, [])
 
-    def test_should_remove_worktree_when_command_is_interrupted(self):
+    def test_should_remove_copy_when_command_is_interrupted(self):
         self.dotnet_test = lambda _: (_ for _ in ()).throw(KeyboardInterrupt)
         with self.assertRaises(KeyboardInterrupt):
             self.check()

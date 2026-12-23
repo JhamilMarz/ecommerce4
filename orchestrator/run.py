@@ -1195,7 +1195,7 @@ def main(
         parser.error("--cpus must be at least 1")
     stop = Stop()
     limits = (options.max_tasks, options.max_cost)
-    # Only its commands can be interrupted, so that a stop never leaves the temporary worktree behind.
+    # Only its commands can be interrupted, so that a stop never leaves the temporary copy behind.
     check_rules = functools.partial(rules_check.check, root, stop.interruptible(run_command))
     try:
         if options.stop:

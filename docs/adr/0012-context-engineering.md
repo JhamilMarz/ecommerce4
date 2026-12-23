@@ -45,4 +45,4 @@ A decision for a person comes with a recommended answer and its evidence, and it
 - − Requires discipline writing tasks (Context, Allowed paths, Verification).
 
 ## Revisit when
-Serial execution becomes the bottleneck → parallel agents with git worktrees on independent tasks.
+Serial execution becomes the bottleneck → parallel agents on independent tasks. How to isolate them is decided then; git worktrees are not used without the approval of the owner.

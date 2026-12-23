@@ -6,6 +6,7 @@ Used by run.py for tasks with `rules: true`. Design: docs/agent-workflow.md, "Ru
 import os
 import re
 import shutil
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -38,8 +39,16 @@ def _names(output: str) -> list[str]:
     return [name for name in output.split("\0") if name]
 
 
+def _copy_last_commit(root: Path, tree: Path, runner: Runner) -> None:
+    """Write the files of `HEAD` to a new folder; git keeps no record of it, so removing the folder is enough."""
+    archive = tree.with_suffix(".tar")
+    _git(runner, root, "archive", "--format=tar", f"--output={archive}", "HEAD")
+    with tarfile.open(archive) as files:
+        files.extractall(tree, filter="data")
+
+
 def _use_new_rules(root: Path, tree: Path, committed: list[str], runner: Runner) -> None:
-    """Replace the rules in the worktree with those of the task; its tests and fixtures stay those of `HEAD`."""
+    """Replace the rules in the copy of `HEAD` with those of the task; its tests and fixtures stay those of `HEAD`."""
     listed = _git(runner, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", RULES_FOLDER)
     for name in committed:
         if not _judges(name):
@@ -53,7 +62,7 @@ def _use_new_rules(root: Path, tree: Path, committed: list[str], runner: Runner)
 
 
 def _compare(root: Path, tree: Path, committed: list[str], runner: Runner) -> tuple[bool, list[str]]:
-    _git(runner, root, "worktree", "add", "--quiet", "--detach", str(tree), "HEAD")
+    _copy_last_commit(root, tree, runner)
     # First with the old rules: a project file that leaves out the old tests would otherwise look like a success.
     _, output = runner(TEST_COMMAND, tree)
     expected = set(PASSED_TEST.findall(output))
@@ -71,7 +80,7 @@ def _compare(root: Path, tree: Path, committed: list[str], runner: Runner) -> tu
 def check(root: Path, runner: Runner) -> tuple[bool, list[str]]:
     """Run the tests and fixtures of `HEAD` against the rules in the working tree, which is not changed.
 
-    An exception of `runner`, such as an immediate stop, also removes the temporary worktree.
+    An exception of `runner`, such as an immediate stop, also removes the temporary copy.
     """
     try:
         committed = _names(_git(runner, root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", RULES_FOLDER))
@@ -79,12 +88,7 @@ def check(root: Path, runner: Runner) -> tuple[bool, list[str]]:
             return True, [f"nothing to compare: the last commit has no tests in {RULES_FOLDER}"]
         with tempfile.TemporaryDirectory(prefix="rules-check-") as directory:
             tree = Path(directory) / "tree"
-            try:
-                passed, lines = _compare(root, tree, committed, runner)
-            finally:
-                # Not with `runner`: a stop must not interrupt the cleanup. Forced twice, because a worktree
-                # whose creation was interrupted is locked.
-                gate.run_in_own_session(["git", "worktree", "remove", "--force", "--force", str(tree)], root)
-    except (_CheckError, OSError) as error:
+            passed, lines = _compare(root, tree, committed, runner)
+    except (_CheckError, OSError, tarfile.TarError) as error:
         return False, [str(error)]
     return passed, [line.replace(f"{tree}{os.sep}", "") for line in lines]
