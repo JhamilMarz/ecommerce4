@@ -284,6 +284,7 @@ def parse_output(problem: str | None, output: str) -> AgentResult:
     text = data["result"] if isinstance(data.get("result"), str) else ""
     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     denials = data.get("permission_denials") if isinstance(data.get("permission_denials"), list) else []
+    created = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
     metrics = {
         "is_error": bool(data.get("is_error")),
         "num_turns": _number(data.get("num_turns")),
@@ -293,6 +294,7 @@ def parse_output(problem: str | None, output: str) -> AgentResult:
         "output_tokens": _number(usage.get("output_tokens")),
         "cache_read_input_tokens": _number(usage.get("cache_read_input_tokens")),
         "cache_creation_input_tokens": _number(usage.get("cache_creation_input_tokens")),
+        "cache_creation_1h_input_tokens": _number(created.get("ephemeral_1h_input_tokens")),
         "permission_denials": len(denials),
     }
     distinct = tuple({tuple(item.items()): item for item in map(_denial, denials)}.values())

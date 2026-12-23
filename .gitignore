@@ -21,5 +21,8 @@ __pycache__/
 .env.*
 !*.env.example
 
+# Metrics of stopped attempts, until the orchestrator moves them to backlog/metrics.jsonl
+backlog/.metrics-pending.jsonl
+
 # Logs personales
 logs.md

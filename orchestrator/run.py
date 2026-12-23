@@ -40,6 +40,8 @@ PROPOSAL = "backlog/proposal/"
 INDEX = f"backlog/{backlog.INDEX_NAME}"
 INBOX = f"backlog/{backlog.INBOX_NAME}"
 METRICS = "backlog/metrics.jsonl"
+# Metrics of attempts that were stopped, which cannot stay in the tree; ignored by git until they are moved.
+PENDING_METRICS = "backlog/.metrics-pending.jsonl"
 
 REPORT_HEADING = "## Last answer of the implementer"
 
@@ -71,8 +73,9 @@ class Totals:
     cost: float = 0.0
 
     def add(self, records: list[dict]) -> None:
-        self.turns += sum(record["num_turns"] for record in records)
-        self.cost += sum(record["total_cost_usd"] for record in records)
+        # A run without a readable answer has no usage numbers.
+        self.turns += sum(record.get("num_turns", 0) for record in records)
+        self.cost += sum(record.get("total_cost_usd", 0) for record in records)
 
     def line(self) -> str:
         return f"Run total: {self.tasks} tasks, {self.turns} turns, {self.cost:.4f} USD estimated"
@@ -87,6 +90,10 @@ class Failure(NamedTuple):
 
 class StopNow(BaseException):
     """The owner stopped the run at once; not an `Exception`, so that no handler on the way swallows it."""
+
+
+class NotStarted(StopNow):
+    """The stop came before the call, so there was no run to interrupt."""
 
 
 class _Output:
@@ -176,7 +183,7 @@ class Stop:
             self._interruptible = True
             try:
                 if self.now:
-                    raise StopNow
+                    raise NotStarted
                 return call(*arguments)
             finally:
                 self._interruptible = False
@@ -279,16 +286,25 @@ def _inbox_entries(root: Path) -> list[str]:
     return [line for line in content.decode(errors="replace").splitlines() if line.strip()]
 
 
-def _append(name: str, rows: list[dict], root: Path) -> None:
-    """Append one JSON line per row to a file."""
-    if not rows:
+def _json_lines(rows: list[dict]) -> bytes:
+    lines = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    # An escape in the JSON of an agent can produce a character that UTF-8 cannot encode.
+    return lines.encode(errors="replace")
+
+
+def _append_bytes(name: str, added: bytes, root: Path) -> None:
+    """Append whole lines to a file."""
+    if not added:
         return
     content = _read(root / name) or b""
     if content and not content.endswith(b"\n"):
         content += b"\n"
-    lines = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
-    # An escape in the JSON of an agent can produce a character that UTF-8 cannot encode.
-    (root / name).write_bytes(content + lines.encode(errors="replace"))
+    (root / name).write_bytes(content + added)
+
+
+def _append(name: str, rows: list[dict], root: Path) -> None:
+    """Append one JSON line per row to a file."""
+    _append_bytes(name, _json_lines(rows), root)
 
 
 def _store(task: Task, findings: list[dict[str, str]], root: Path) -> None:
@@ -296,30 +312,49 @@ def _store(task: Task, findings: list[dict[str, str]], root: Path) -> None:
     _append(INBOX, [{"task": task.id, **finding} for finding in findings], root)
 
 
-def _observe(
-    task: Task, role: str, attempt: int, model: str, effort: str, records: list[dict], findings: list[dict[str, str]]
-) -> Callable[[AgentResult], None]:
-    """Return a function that keeps the metrics and denials of an agent run, and stops on the usage limit."""
+def _metered(
+    agent: Agent,
+    role: str,
+    task: Task,
+    attempt: int,
+    model: str,
+    effort: str,
+    records: list[dict],
+    findings: list[dict[str, str]],
+) -> Callable[[str], AgentResult]:
+    """Return the agent as a function of the prompt that keeps the metrics line and the denials of its run.
 
-    def observe(result: AgentResult) -> None:
-        if result.metrics is not None:
-            records.append(
-                {
-                    "task": task.id,
-                    "role": role,
-                    "attempt": attempt,
-                    "model": agents.MODEL_IDS[model],
-                    "effort": effort,
-                    **result.metrics,
-                }
-            )
+    The line gets its `outcome` from `_settle`, except when the run did not end: then it is set here.
+    Raises `UsageLimitReached` when the run hit the usage limit of the plan.
+    """
+    line = {"task": task.id, "role": role, "attempt": attempt, "model": agents.MODEL_IDS[model], "effort": effort}
+
+    def call(prompt: str) -> AgentResult:
+        try:
+            result = agent(task, prompt)
+        except NotStarted:
+            raise
+        except StopNow:
+            records.append({**line, "outcome": "interrupted"})
+            raise
+        # A failed run has a line even without usage numbers.
+        if result.metrics is not None or not result.completed:
+            records.append({**line, **(result.metrics or {})})
         for denial in result.denials:
             text = f"The agent was denied the tool {denial['tool']}: {denial['target']}"
             _collect(findings, "orchestrator", [{"type": "process", "text": text, "path": ""}])
         if result.limit:
+            _settle(records, "limit")
             raise UsageLimitReached(result.output)
+        return result
 
-    return observe
+    return call
+
+
+def _settle(records: list[dict], outcome: str) -> None:
+    """Give the outcome to the runs that do not have one yet."""
+    for record in records:
+        record.setdefault("outcome", outcome)
 
 
 def _collect(findings: list[dict[str, str]], source: str, new: list[dict[str, str]]) -> None:
@@ -338,16 +373,14 @@ def _limit(lines: list[str]) -> str:
 
 def _implement(
     task: Task,
-    agent: Agent,
+    implementer: Callable[[str], AgentResult],
     feedback: str | None,
     head: str,
     root: Path,
     attempt: int,
-    observe: Callable[[AgentResult], None],
 ) -> tuple[Failure | None, str]:
     """Run the implementer once and return its answer; a failure here needs the owner."""
-    result = agent(task, agents.build_prompt(task, feedback))
-    observe(result)
+    result = implementer(agents.build_prompt(task, feedback))
     if not result.completed:
         return Failure("agent", result.output, attempt), ""
     print(result.output, flush=True)
@@ -424,29 +457,34 @@ def complete(
             runs += 1
             # The agent reads the effort from the task.
             current = dataclasses.replace(task, effort=effort)
-            observe = _observe(task, "implementer", attempt, model, effort, records, findings)
-            problem, answer = _implement(current, agent, feedback, head, root, attempt, observe)
+            implementer = _metered(agent, "implementer", current, attempt, model, effort, records, findings)
+            problem, answer = _implement(current, implementer, feedback, head, root, attempt)
             if problem:
+                _settle(records, problem.step)
                 return problem if problem.report else problem._replace(report=report)
             report = answer
             _collect(findings, "implementer", agents.parse_followups(report))
             stuck = previous is not None and full_diff(root) == before
             if stuck and previous.step == "review":
+                _settle(records, previous.step)
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
             # A gate failure can be flaky, so the gate runs again even without changes.
             failure = _check(task, run_gate, baseline, root, attempt, findings)
+            _settle(records, failure.step if failure else "passed")
             if failure and stuck:
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return failure._replace(report=report)
 
         if review_only or failure is None:
-            result = reviewer(task, agents.build_review_prompt(task, full_diff(root)))
             model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
-            _observe(task, "reviewer", attempt, model, effort, records, findings)(result)
+            review_run = _metered(reviewer, "reviewer", task, attempt, model, effort, records, findings)
+            result = review_run(agents.build_review_prompt(task, full_diff(root)))
             if not result.completed:
+                _settle(records, "agent")
                 return Failure("reviewer", result.output, attempt, report)
             review = agents.parse_review(result.output)
+            _settle(records, "invalid" if review is None else "approved" if review.approved else "rejected")
             if review:
                 notes = [{"type": "review-note", "text": note, "path": ""} for note in review.notes]
                 _collect(findings, "reviewer", notes)
@@ -534,17 +572,23 @@ def _run_task(
     backlog.set_status(task.id, "doing", root / "backlog")
     findings: list[dict[str, str]] = []
     records: list[dict] = []
+    # Read before the agents run: what they write to this ignored file is not checked, so it is discarded.
+    pending = _read(root / PENDING_METRICS)
     try:
         failure = complete(task, agent, reviewer, run_gate, root, findings, records, resumed)
-    except (UsageLimitReached, StopNow):
+    except BaseException as error:
+        _settle(records, "interrupted")
+        _restore(root / PENDING_METRICS, pending)
+        _append(PENDING_METRICS, records, root)
         # A resumed task keeps its changes: they are the work of an earlier run.
-        if resumed is None:
+        if resumed is None and isinstance(error, UsageLimitReached | StopNow):
             _pause(task, root)
         raise
     finally:
         totals.add(records)
     # Part of the task commit, also when the task is blocked: the owner tunes with what a failure cost.
-    _append(METRICS, records, root)
+    _append_bytes(METRICS, (pending or b"") + _json_lines(records), root)
+    (root / PENDING_METRICS).unlink(missing_ok=True)
     if failure is None:
         # Stored before the commit or the approval, so that the lines are part of the task commit.
         inbox = _read(root / INBOX)
@@ -557,6 +601,8 @@ def _run_task(
             _restore(root / INBOX, inbox)
     if failure:
         _block(task, failure, root)
+        blocked = {"task": task.id, "role": "orchestrator", "outcome": "blocked", "step": failure.step}
+        _append(METRICS, [blocked], root)
     else:
         totals.tasks += 1
     return failure is None

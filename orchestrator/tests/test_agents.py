@@ -65,6 +65,12 @@ class ParseOutputTests(unittest.TestCase):
         self.assertEqual(result.metrics["cache_creation_input_tokens"], 0)
         self.assertEqual(result.metrics["permission_denials"], 0)
         self.assertFalse(result.limit)
+        self.assertEqual(result.metrics["cache_creation_1h_input_tokens"], 0)
+
+    def test_should_read_one_hour_cache_tokens_when_answer_has_them(self):
+        usage = {"cache_creation": {"ephemeral_1h_input_tokens": 7}}
+        result = agents.parse_output(None, answer(usage=usage))
+        self.assertEqual(result.metrics["cache_creation_1h_input_tokens"], 7)
 
     def test_should_fail_with_last_lines_when_output_is_not_json(self):
         text = "\n".join(f"line {n}" for n in range(100))

@@ -76,7 +76,7 @@
     {"id": "C-033", "file": "changes/C-033-stop-a-run.md", "status": "done", "depends_on": ["E04-T013"]},
     {"id": "C-034", "file": "changes/C-034-cpu-limit.md", "status": "done", "depends_on": ["C-033"]},
     {"id": "C-035", "file": "changes/C-035-stop-and-cpu-gaps.md", "status": "done", "depends_on": ["C-034"]},
-    {"id": "C-025", "file": "changes/C-025-metrics-outcome.md", "status": "todo", "depends_on": ["C-035"]},
+    {"id": "C-025", "file": "changes/C-025-metrics-outcome.md", "status": "done", "depends_on": ["C-035"]},
     {"id": "C-026", "file": "changes/C-026-efficiency-report.md", "status": "todo", "depends_on": ["C-025"]},
     {"id": "C-027", "file": "changes/C-027-cheap-agent-start.md", "status": "todo", "depends_on": ["C-026"]},
     {"id": "C-028", "file": "changes/C-028-haiku-escalation.md", "status": "todo", "depends_on": ["C-027"]},

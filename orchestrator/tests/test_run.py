@@ -114,6 +114,7 @@ class RunTests(unittest.TestCase):
         self.gate_runs = 0
         self.write("src/old.txt", "old")
         self.write("other.txt", "other")
+        self.write(".gitignore", f"{run.PENDING_METRICS}\n")
         for task_id in ("X-1", "X-2"):
             self.write(f"backlog/{task_id}.md", TASK.format(id=task_id))
         tasks = [{"id": i, "file": f"{i}.md", "status": "todo", "depends_on": []} for i in ("X-1", "X-2")]
@@ -612,6 +613,131 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("backlog/metrics.jsonl (already restored)", self.prompts[1])
         self.assertFalse((self.root / "backlog/metrics.jsonl").exists())
+
+    USAGE = {"num_turns": 1, "total_cost_usd": 0.1}
+
+    def reply(self, text, completed=True, limit=False):
+        return AgentResult(completed, text, dict(self.USAGE), (), limit)
+
+    def outcomes(self, revision=None):
+        return [(line["role"], line["outcome"]) for line in self.metrics(revision)]
+
+    def pending(self):
+        text = (self.root / run.PENDING_METRICS).read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines()]
+
+    def test_should_record_failed_step_and_review_outcomes(self):
+        def fix():
+            self.git("restore", "other.txt")
+            self.write("src/new.txt", "new")
+            return self.reply(NO_FINDINGS)
+
+        reviews = [self.reply("unreadable"), self.reply(APPROVED)]
+        code, _ = self.run_main([self.metered("other.txt"), fix], [GREEN], reviews)
+        self.assertEqual(code, 0)
+        expected = [
+            ("implementer", "allowed paths"),
+            ("implementer", "passed"),
+            ("reviewer", "invalid"),
+            ("reviewer", "approved"),
+        ]
+        self.assertEqual(self.outcomes("HEAD"), expected)
+
+    def test_should_record_gate_and_rejected_outcomes(self):
+        actions = [self.metered(f"src/{number}.txt") for number in range(3)]
+        reviews = [self.reply(REJECTED), self.reply(APPROVED)]
+        code, _ = self.run_main(actions, [RED, GREEN, GREEN], reviews)
+        self.assertEqual(code, 0)
+        expected = [
+            ("implementer", "gate: tests"),
+            ("implementer", "passed"),
+            ("reviewer", "rejected"),
+            ("implementer", "passed"),
+            ("reviewer", "approved"),
+        ]
+        self.assertEqual(self.outcomes("HEAD"), expected)
+
+    def test_should_record_inbox_and_review_outcomes_of_unchanged_retry(self):
+        self.add_triage_task()
+        empty = self.edit("backlog/inbox.jsonl", "")
+        actions = [self.metered(), lambda: empty() or self.reply(NO_FINDINGS)]
+        code, _ = self.run_main(actions, [GREEN], [self.reply(APPROVED)])
+        self.assertEqual(code, 0)
+        self.assertEqual([outcome for _, outcome in self.outcomes("HEAD")], ["inbox", "passed", "approved"])
+
+    def test_should_record_review_when_retry_after_review_changes_nothing(self):
+        code, _ = self.run_main([self.metered()] * 2, [GREEN], [self.reply(REJECTED)])
+        self.assertEqual(code, 1)
+        expected = [("implementer", "passed"), ("reviewer", "rejected"), ("implementer", "review")]
+        self.assertEqual(self.outcomes()[:3], expected)
+
+    def test_should_add_blocked_line_when_task_is_blocked(self):
+        code, output = self.run_main([lambda: AgentResult(False, "timeout")])
+        self.assertEqual(code, 1)
+        run_line, blocked = self.metrics()
+        self.assertEqual(set(run_line), {"task", "role", "attempt", "model", "effort", "outcome"})
+        self.assertEqual(run_line["outcome"], "agent")
+        self.assertEqual(blocked, {"task": "X-1", "role": "orchestrator", "outcome": "blocked", "step": "agent"})
+        self.assertIn("0 turns, 0.0000 USD", output)
+
+    def test_should_record_agent_when_reviewer_fails(self):
+        code, _ = self.run_main([self.metered()], [GREEN], [self.reply("exit code 1", completed=False)])
+        self.assertEqual(code, 1)
+        expected = [("implementer", "passed"), ("reviewer", "agent"), ("orchestrator", "blocked")]
+        self.assertEqual(self.outcomes(), expected)
+
+    def test_should_commit_pending_lines_once_with_next_task_after_limit(self):
+        self.format_index()
+        limit = self.reply("You've hit your limit", completed=False, limit=True)
+        code, _ = self.run_main([self.metered()], [GREEN], [limit])
+        self.assertEqual(code, 2)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual([line["outcome"] for line in self.pending()], ["passed", "limit"])
+
+        code, _ = self.run_main([lambda: limit])
+        self.assertEqual(code, 2)
+        self.assertEqual([line["outcome"] for line in self.pending()], ["passed", "limit", "limit"])
+
+        code, _ = self.run_main([self.metered()], [GREEN], [self.reply(APPROVED)])
+        self.assertEqual(code, 0)
+        outcomes = [outcome for _, outcome in self.outcomes("HEAD")]
+        self.assertEqual(outcomes, ["passed", "limit", "limit", "passed", "approved"])
+        self.assertFalse((self.root / run.PENDING_METRICS).exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_should_keep_lines_of_interrupted_attempt_in_pending_file(self):
+        self.format_index()
+        review = self.signalled(signal.SIGTERM, result=APPROVED)
+        code, output = self.run_main([self.metered("src/partial.txt")], [GREEN], [review])
+        self.assert_undone(code, output)
+        implementer, reviewer = self.pending()
+        self.assertEqual((implementer["outcome"], implementer["num_turns"]), ("passed", 3))
+        self.assertEqual(set(reviewer), {"task", "role", "attempt", "model", "effort", "outcome"})
+        self.assertEqual((reviewer["role"], reviewer["outcome"]), ("reviewer", "interrupted"))
+
+    def test_should_record_interrupted_when_implementer_is_stopped_during_gate(self):
+        self.format_index()
+        gates = [self.signalled(signal.SIGTERM, result=GREEN)]
+        code, output = self.run_main([self.metered("src/partial.txt")], gates)
+        self.assert_undone(code, output)
+        self.assertEqual(self.outcomes_of(self.pending()), [("implementer", "interrupted")])
+
+    def outcomes_of(self, lines):
+        return [(line["role"], line["outcome"]) for line in lines]
+
+    def test_should_record_no_line_when_stopped_before_agent_starts(self):
+        self.format_index()
+        full_diff = run.full_diff
+
+        def stop_first(*arguments):
+            signal.raise_signal(signal.SIGTERM)
+            return full_diff(*arguments)
+
+        with mock.patch.object(run, "full_diff", stop_first):
+            code, _ = self.run_main()
+        self.assertEqual(code, 130)
+        self.assertEqual(self.prompts, [])
+        self.assertFalse((self.root / run.PENDING_METRICS).exists())
 
     def test_should_send_each_distinct_denial_to_inbox(self):
         denial = {"tool": "Bash", "target": "curl x"}
