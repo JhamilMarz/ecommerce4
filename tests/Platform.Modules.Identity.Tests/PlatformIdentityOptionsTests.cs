@@ -61,7 +61,7 @@ public sealed class PlatformIdentityOptionsTests
     {
         var settings = new Dictionary<string, string?>
         {
-            ["Platform:Keycloak:BaseUrl"] = "http://keycloak:8080",
+            ["Platform:Keycloak:BaseUrl"] = "https://keycloak:8443",
             ["Platform:Keycloak:Realm"] = "platform",
             ["Platform:Keycloak:ClientId"] = "platform-provisioner",
             ["Platform:Keycloak:ClientSecret"] = "stub",
