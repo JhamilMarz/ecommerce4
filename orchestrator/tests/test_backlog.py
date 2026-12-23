@@ -322,6 +322,85 @@ class ValidateTests(BacklogTests):
         self.assertEqual(backlog.validate(), [])
 
 
+class ContextSizeTests(BacklogTests):
+    LIMIT = backlog.MAX_CONTEXT_PATTERN
+
+    def setUp(self):
+        super().setUp()
+        self.repository = self.root
+        self.root = self.repository / "backlog"
+        self.root.mkdir()
+
+    def write(self, path, size, character="x"):
+        file = self.repository / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(character * size, encoding="utf-8")
+
+    def add_with_context(self, context, task_id="T1", status="todo"):
+        self.add(task_id, status)
+        self.replace_in_file(task_id, "- docs/a.md", context)
+
+    def problem(self, pattern, size, task_id="T1"):
+        limit = f"more than {self.LIMIT:,}: list exact files"
+        return f"{task_id}: 'Context' pattern '{pattern}' matches {size:,} characters, {limit}"
+
+    def test_pattern_at_and_above_the_limit(self):
+        # Two bytes each: the limit counts characters.
+        self.write("src/M/a.cs", self.LIMIT - 1, "ñ")
+        self.write("src/M/sub/b.cs", 1)
+        self.write("src/Other/c.cs", self.LIMIT)
+        self.add_with_context("- src/M/** (golden slice)")
+        self.assert_problems()
+        self.write("src/M/sub/b.cs", 2)
+        self.assert_problems(self.problem("src/M/**", self.LIMIT + 1))
+
+    def test_each_pattern_counts_alone(self):
+        self.write("src/A/a.cs", self.LIMIT)
+        self.write("src/B/b.cs", self.LIMIT)
+        self.add_with_context("- src/A/**, src/B/**\n- src/A/a.cs")
+        self.assert_problems()
+
+    def test_pattern_with_markdown_around_it(self):
+        self.write("src/M/a.cs", self.LIMIT + 1)
+        for context, pattern in (
+            ("- `src/M/**`", "src/M/**"),
+            ("- the slice in src/M/**.", "src/M/**"),
+            ("- src/**/*.cs", "src/**/*.cs"),
+        ):
+            with self.subTest(context):
+                self.entries.clear()
+                self.add_with_context(context)
+                self.assert_problems(self.problem(pattern, self.LIMIT + 1))
+
+    def test_bold_text_and_notes_are_not_patterns(self):
+        self.write("src/M/a.cs", self.LIMIT + 1)
+        self.add_with_context("- docs/a.md, **not** the rest (nor src/M/**)")
+        self.assert_problems()
+
+    def test_build_folders_are_not_counted(self):
+        self.write("src/M/a.cs", self.LIMIT)
+        for folder in ("bin", "obj", "sub/bin", "sub/obj"):
+            self.write(f"src/M/{folder}/big.dll", self.LIMIT)
+        self.add_with_context("- src/M/**\n- src/M/bin/**")
+        self.assert_problems()
+
+    def test_pattern_that_matches_nothing(self):
+        self.add_with_context("- src/Missing/**\n- ../**\n- /etc/**")
+        self.assert_problems()
+
+    def test_only_todo_tasks_are_checked(self):
+        self.write("src/M/a.cs", self.LIMIT + 1)
+        for task_id, status in (("T1", "done"), ("T2", "doing"), ("T3", "blocked"), ("T4", "approval")):
+            self.add_with_context("- src/M/**", task_id, status)
+        self.assert_problems()
+
+    def test_triage_task_is_not_checked(self):
+        self.write("src/M/a.cs", self.LIMIT + 1)
+        self.add_with_context("- src/M/**")
+        self.replace_in_file("T1", "epic: changes\n", "epic: changes\ntriage: true\n")
+        self.assert_problems()
+
+
 class IsAllowedTests(unittest.TestCase):
     def check(self, pattern, allowed, denied):
         for path in allowed + denied:

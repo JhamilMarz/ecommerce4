@@ -57,6 +57,8 @@ dotnet test tests/Platform.Modules.Tenants.Tests --filter "FullyQualifiedName~Cr
 ```
 Task size: one commit, roughly ≤ 300 changed lines, verifiable by tests. Prefer vertical slices.
 
+`Context` names the golden slice and exact files; `**` is only for small folders. The validator rejects a `todo` task, except a triage task, when the files of one `**` pattern of its `Context` have more than 30,000 characters in total (`bin/`, `obj/`, `__pycache__/` and `.git/` are not counted).
+
 Change tasks use the same format with `epic: changes`, live in `backlog/changes/`, are listed in the index as `changes/C-<nnn>-*.md` and run like any other task.
 
 ### Rules task
@@ -187,6 +189,7 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Findings inbox and triage | `backlog/inbox.jsonl`, triage task per epic | Done |
 | Context size checks | gate step `context` (`orchestrator/checks.py`): root `CLAUDE.md` ≤ 80 lines, other `CLAUDE.md` under `src/` and `samples/` ≤ 40, task files of `todo` tasks ≤ 60 | Done |
 | Secret scan | same gate step: private key header, AWS key id, JWT, literal `Password=`/`password:`/`secret` value in tracked or new files; accepted findings in `orchestrator/secret_allowlist.txt` (`path reason`) | Done |
+| Whole modules in `Context` | the validator limits each `**` pattern ([Task file](#task-file-backloge04-t002-create-tenantmd)); the `new-task` skill asks for the golden slice and exact files | Done |
 | Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
 | Notifications | the owner reads the output of `run.py` | Not handled |
 | Known blocker reported by an earlier task | the finding waits in the inbox for the triage at the end of the epic, so a later task hits it again (E04-T003 reported what blocked E04-T007) | After E04 |

@@ -21,6 +21,9 @@ MODELS = ("opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh")  # Lowest first.
 # The architecture rules judge the work of the agents, so only a task that changes nothing else may change them.
 RULES_FOLDER = "tests/Platform.Architecture.Tests/"
+# Characters that the files of one `**` pattern in `Context` may have: an agent reads them all, and folders grow.
+MAX_CONTEXT_PATTERN = 30_000
+UNREAD_FOLDERS = frozenset({".git", "__pycache__", "bin", "obj"})  # Version control data and build output.
 REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
 REQUIRED_SECTIONS = ("Goal", "Context", "Allowed paths", "Acceptance criteria", "Verification", "Out of scope")
 
@@ -160,6 +163,37 @@ def _rules_folder_problems(fields: Fields, sections: dict[str, str]) -> list[str
     return [f"'Allowed paths' must not list '{pattern}': {reason}" for pattern in wrong]
 
 
+def _matched_size(root: Path, pattern: str) -> int:
+    """Count the characters of the files under `root` that a pattern matches, without the unread folders."""
+    fixed = pattern.split("*", 1)[0].rpartition("/")[0]  # The folder before the first wildcard.
+    parts = fixed.split("/")
+    if fixed.startswith("/") or ".." in parts or UNREAD_FOLDERS.intersection(parts):
+        return 0
+    # Agents read a single `*` of `Context` as a wildcard too, within one name.
+    regex = re.compile(_pattern_to_regex(pattern).replace(r"\*", "[^/]*"), re.DOTALL)
+    size = 0
+    for folder, folders, files in os.walk(root / fixed):
+        folders[:] = [name for name in folders if name not in UNREAD_FOLDERS]
+        for path in (Path(folder, name) for name in files):
+            if regex.fullmatch(path.relative_to(root).as_posix()) and path.is_file():
+                size += len(path.read_text(encoding="utf-8", errors="replace"))
+    return size
+
+
+def _context_problems(sections: dict[str, str], root: Path) -> list[str]:
+    """Report each `**` pattern of `Context` whose files are too large to read."""
+    words = [word for item in _allowed_patterns(sections.get("Context", "")) for word in item.split()]
+    patterns = [word.strip("`").rstrip(".,;:") for word in words]
+    return [
+        f"'Context' pattern '{pattern}' matches {size:,} characters, more than {MAX_CONTEXT_PATTERN:,}: "
+        "list exact files"
+        for pattern in patterns
+        # Without a folder it is Markdown bold, unless it is the whole repository.
+        if "**" in pattern and ("/" in pattern or pattern == "**")
+        if (size := _matched_size(root, pattern)) > MAX_CONTEXT_PATTERN
+    ]
+
+
 def _is_entry(entry: object) -> bool:
     return (
         isinstance(entry, dict)
@@ -233,7 +267,10 @@ def _write_index(entries: list[dict], backlog: Path) -> None:
 
 
 def validate(backlog: Path = BACKLOG) -> list[str]:
-    """Return every problem found in the index and its task files."""
+    """Return every problem found in the index and its task files.
+
+    The `Context` paths of the tasks start in the parent folder of `backlog`, the root of the repository.
+    """
     try:
         entries = load_index(backlog)
     except BacklogError as error:
@@ -262,6 +299,8 @@ def validate(backlog: Path = BACKLOG) -> list[str]:
             # Finished tasks from before this rule stay as they are.
             if entry["status"] != "done":
                 found += _rules_folder_problems(fields, sections)
+            if entry["status"] == "todo" and fields.get("triage") != "true":
+                found += _context_problems(sections, backlog.resolve().parent)
             epic = fields.get("epic")
             if isinstance(epic, str) and epic:
                 if entry["status"] == "todo":

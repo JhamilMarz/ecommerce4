@@ -13,11 +13,11 @@ If you are implementing a backlog task, do not use this skill, and report the ne
    - Epic task: next free `E<nn>-T<nnn>`, in `backlog/<id>-<kebab-title>.md`.
    - Change: next free `C-<nnn>`, in `backlog/changes/<id>-<kebab-title>.md`, with `epic: changes`.
 3. Check the size limit in the doc. If the work is larger, split it into vertical slices and repeat these steps for each one.
-4. Write the front matter with every field of the format. `depends_on` is always a list on one line; use `[]` when empty.
+4. Write the front matter with every field of the format. `depends_on` is always a list on one line; use `[]` when empty. Use `model: haiku` only when the task already describes the solution and touches few files; never for authentication, permissions, tenant isolation, concurrency, migrations or the orchestrator.
 5. Write all six sections; the validator rejects a missing or empty one.
    - **Goal**: one paragraph, what and why.
-   - **Context**: the minimum files to read, with the relevant headings in parentheses. If the task follows a skill, name the skill in the Goal instead of explaining its steps.
-   - **Allowed paths**: one `- <path>` per line. Only exact paths and `**` work; a single `*` is not a wildcard. Include every file the work must touch, also shared ones such as `Platform.slnx`. A task that adds or changes an endpoint also lists `tests/Platform.Host.Tests/**`, because endpoint tests live there. Never list `tests/Platform.Architecture.Tests/`: an agent could relax the rules to pass the gate. Only the owner changes it, so a finding there is not a change task: a triage task discards it and gives the fix in its result.
+   - **Context**: the golden slice (the module `CLAUDE.md` names it) and the exact files to read, with the relevant headings in parentheses. `**` only for small folders, never a whole module: the validator limits each pattern to 30,000 characters. If the task follows a skill, name the skill in the Goal instead of explaining its steps.
+   - **Allowed paths**: one `- <path>` per line. Only exact paths and `**` work; a single `*` is not a wildcard. Include every file the work must touch, also shared ones such as `Platform.slnx`. A task that adds or changes an endpoint also lists `tests/Platform.Host.Tests/**`, because endpoint tests live there. Only a rules task (`rules: true`, see "Rules task" in the doc) lists `tests/Platform.Architecture.Tests/`, and it lists nothing else. A finding there is not discarded: it becomes a rules task, which may add or correct a rule, never relax one.
    - **Acceptance criteria**: `- [ ]` items that a reviewer can check from the diff or a test, with exact status and error codes.
    - **Verification**: a command that runs from the repository root.
    - **Out of scope**: what a reader could expect here, with the id of the task that does it.

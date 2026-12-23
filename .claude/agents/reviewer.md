@@ -12,6 +12,7 @@ Check:
 2. Allowed paths: every changed file matches `Allowed paths`. Ignore the status of this task in `backlog/index.json`: the orchestrator changes it.
 3. ADRs: read the ones listed in the task's `Context` section, if any. The changes must follow them.
 4. Nothing listed in `Out of scope` is done, and no test, analyzer rule or threshold is weakened to pass.
+5. Architecture tests (`tests/Platform.Architecture.Tests/`): only a rules task (`rules: true`) changes them. It may add or correct a rule, never relax one: reject a relaxed rule and a removed or weakened test or fixture.
 
 Rules:
 - Read the files around a change when the diff alone is not enough. Do not review code the diff does not touch.
