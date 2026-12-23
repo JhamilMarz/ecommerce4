@@ -74,7 +74,10 @@ public sealed class FakeJwtIssuer : IDisposable
         return CreateToken(Merge(claims, extraClaims));
     }
 
-    /// <summary>Valid token with exactly these claims. Use it for any shape the helpers do not cover.</summary>
+    /// <summary>
+    /// Valid token with these claims. Use it for any shape the helpers do not cover. Like every token of this issuer it
+    /// is an access token (<c>typ</c> = <c>Bearer</c>), unless <paramref name="claims"/> sets <c>typ</c>.
+    /// </summary>
     public string CreateToken(IReadOnlyDictionary<string, object> claims) => Sign(claims, Issuer, Audience, _rsa, expired: false);
 
     /// <summary>Token whose lifetime ended one hour ago.</summary>
@@ -132,6 +135,13 @@ public sealed class FakeJwtIssuer : IDisposable
         return claims;
     }
 
+    private static Dictionary<string, object> AsAccessToken(IReadOnlyDictionary<string, object> claims)
+    {
+        var all = new Dictionary<string, object>(claims);
+        all.TryAdd("typ", "Bearer");
+        return all;
+    }
+
     private string Sign(
         IReadOnlyDictionary<string, object> claims,
         string issuer,
@@ -151,7 +161,7 @@ public sealed class FakeJwtIssuer : IDisposable
             NotBefore = notBefore,
             Expires = expires,
             IssuedAt = notBefore,
-            Claims = new Dictionary<string, object>(claims),
+            Claims = AsAccessToken(claims),
             SigningCredentials = new SigningCredentials(
                 new RsaSecurityKey(key) { KeyId = KeyId },
                 SecurityAlgorithms.RsaSha256),
@@ -165,8 +175,8 @@ public sealed class FakeJwtIssuer : IDisposable
 public static class FakeJwtIssuerExtensions
 {
     /// <summary>
-    /// Makes every <see cref="JwtBearerOptions"/> of the host trust <paramref name="issuer"/>: its key, issuer and
-    /// audience, with no metadata download and no clock skew.
+    /// Makes every <see cref="JwtBearerOptions"/> of the host trust <paramref name="issuer"/>. Changes only the key,
+    /// issuer, audience and metadata (nothing is downloaded): every other validation setting stays as the host set it.
     /// </summary>
     public static IServiceCollection TrustFakeJwtIssuer(this IServiceCollection services, FakeJwtIssuer issuer)
     {
@@ -181,19 +191,9 @@ public static class FakeJwtIssuerExtensions
             options.RequireHttpsMetadata = false;
             // A static configuration replaces the metadata document: nothing is downloaded.
             options.Configuration = new OpenIdConnectConfiguration { Issuer = FakeJwtIssuer.Issuer };
-            options.MapInboundClaims = false;
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKey = key,
-                ValidateIssuer = true,
-                ValidIssuer = FakeJwtIssuer.Issuer,
-                ValidateAudience = true,
-                ValidAudience = FakeJwtIssuer.Audience,
-                ValidateLifetime = true,
-                ClockSkew = TimeSpan.Zero,
-                ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-            };
+            options.TokenValidationParameters.IssuerSigningKey = key;
+            options.TokenValidationParameters.ValidIssuer = FakeJwtIssuer.Issuer;
+            options.TokenValidationParameters.ValidAudience = FakeJwtIssuer.Audience;
         });
     }
 }

@@ -1,12 +1,14 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Platform.Auth;
 
 /// <summary>
 /// Configures the bearer scheme from <see cref="PlatformAuthOptions"/>: keys and issuer from the authority metadata
-/// (cached by the handler, no call per request), audience, 30 s clock skew and claims under their JWT names.
+/// (cached by the handler, no call per request), audience, RS256 only, access tokens only, 30 s clock skew and claims
+/// under their JWT names.
 /// </summary>
 internal sealed class JwtBearerOptionsSetup(IOptions<PlatformAuthOptions> auth, IHostEnvironment environment)
     : IConfigureNamedOptions<JwtBearerOptions>
@@ -31,18 +33,26 @@ internal sealed class JwtBearerOptionsSetup(IOptions<PlatformAuthOptions> auth, 
         options.MapInboundClaims = false;
         options.TokenValidationParameters.NameClaimType = "sub";
         options.TokenValidationParameters.ClockSkew = ClockSkew;
+        // The realm signs with RS256: anything else (none, HMAC with the public key, other RSA sizes) is refused.
+        options.TokenValidationParameters.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
 
         options.Events = new JwtBearerEvents
         {
-            OnTokenValidated = RequireGuidSubject,
+            OnTokenValidated = RequireAccessTokenOfAUser,
             OnChallenge = AuthProblems.WriteChallengeAsync,
         };
     }
 
-    // A token whose sub is not a Guid is not ours: fail it so the challenge answers 401 GENERAL.UNAUTHORIZED.
-    private static Task RequireGuidSubject(TokenValidatedContext context)
+    // Keycloak names the kind of token in the "typ" claim: "Bearer" for access tokens, "ID" or "Refresh" otherwise.
+    // A token that is not an access token, or whose sub is not a Guid (not ours), fails: the challenge answers 401
+    // GENERAL.UNAUTHORIZED.
+    private static Task RequireAccessTokenOfAUser(TokenValidatedContext context)
     {
-        if (!Guid.TryParse(context.Principal?.FindFirst("sub")?.Value, out _))
+        if (context.Principal?.FindFirst("typ")?.Value != "Bearer")
+        {
+            context.Fail("Not an access token");
+        }
+        else if (!Guid.TryParse(context.Principal.FindFirst("sub")?.Value, out _))
         {
             context.Fail("Invalid subject");
         }

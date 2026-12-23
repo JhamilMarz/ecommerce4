@@ -19,7 +19,7 @@ public sealed class FakeJwtIssuerTests : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options => options.MapInboundClaims = false);
         builder.Services.AddAuthorization();
         builder.Services.TrustFakeJwtIssuer(_issuer);
 

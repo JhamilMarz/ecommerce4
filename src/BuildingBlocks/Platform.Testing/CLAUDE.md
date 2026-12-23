@@ -21,9 +21,10 @@ public sealed class TenantsDatabase(PostgresFixture postgres) : IAsyncLifetime
 In-memory RS256 key, no Keycloak, no network. Fixed `Issuer`/`Audience` constants. Optional `TimeProvider`; dispose it. Never reference `Platform.Auth`.
 - `CreateTenantUserToken(userId, tenantKey, tenantId, roleIds?, locale?, zone?, extraClaims?)`: `sub`, `organization` object, `roles` array, `locale`, `zoneinfo`.
 - `CreatePlatformAdminToken(userId, locale?, zone?, extraClaims?)`: `realm_access.roles` has `platform-admin`, no `organization`.
-- `CreateToken(claims)`: valid token with exactly these claims. Negative: `CreateExpiredToken`, `CreateTokenSignedByOtherKey`, `CreateTokenWithWrongIssuer`, `CreateTokenWithWrongAudience`.
-- `services.TrustFakeJwtIssuer(issuer)`: every `JwtBearerOptions` trusts it (key, issuer, audience, no metadata, `MapInboundClaims=false`). Uses `ConfigureAll`: register it after `AddPlatformAuth` (in a test host: `ConfigureTestServices`), or the real setup overrides it.
-  - Skew is zero and `NameClaimType` is not `sub`, unlike production. The test host still needs `Platform:Auth` `Authority` and `Audience` set (any valid values).
+- Every token is an access token: `typ=Bearer` is added unless the claims set `typ`.
+- `CreateToken(claims)`: valid token with these claims. Negative: `CreateExpiredToken`, `CreateTokenSignedByOtherKey`, `CreateTokenWithWrongIssuer`, `CreateTokenWithWrongAudience`.
+- `services.TrustFakeJwtIssuer(issuer)`: every `JwtBearerOptions` trusts it. Changes only key, issuer, audience and metadata. Uses `ConfigureAll`: register it after `AddPlatformAuth` (in a test host: `ConfigureTestServices`), or the real setup overrides it.
+  - Algorithms, skew, claim names and token checks are the host's own (`AddPlatformAuth` in production hosts). The test host still needs `Platform:Auth` `Authority` and `Audience` set (any valid values).
 
 ### KeycloakFixture
 Real Keycloak with the realm of `deploy/keycloak/platform-realm.json`, ~30 s. Only in tests tagged `[Trait("Category", "E2E")]` (the gate skips them), as `IClassFixture` or `ICollectionFixture` (several classes, one container) so other runs never start it. Docker missing → `InvalidOperationException`.

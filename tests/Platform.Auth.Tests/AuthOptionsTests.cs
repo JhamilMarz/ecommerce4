@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using Platform.Testing;
 
 namespace Platform.Auth.Tests;
@@ -55,6 +56,7 @@ public sealed class AuthOptionsTests
         Assert.False(options.MapInboundClaims);
         Assert.Equal(TimeSpan.FromSeconds(30), options.TokenValidationParameters.ClockSkew);
         Assert.Equal("sub", options.TokenValidationParameters.NameClaimType);
+        Assert.Equal([SecurityAlgorithms.RsaSha256], options.TokenValidationParameters.ValidAlgorithms);
         await app.StopAsync(TestContext.Current.CancellationToken);
     }
 

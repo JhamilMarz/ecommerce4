@@ -15,7 +15,7 @@ app.MapModules();
 ```
 
 - Options `Platform:Auth` (`PlatformAuthOptions`): `Authority` (realm URL; https outside `Development`), `Audience`. Missing or invalid → startup fails naming the key.
-- Keys come from the authority (cached by the JWT handler); clock skew 30 s.
+- Keys come from the authority (cached by the JWT handler), never from token headers (`jku`, `x5u`, `jwk`); no keys → 401. Clock skew 30 s. Only RS256, only access tokens (claim `typ` = `Bearer`; ID/refresh → 401).
 - Claims keep JWT names in `HttpContext.User`; `Identity.Name` is `sub`. Endpoints require a user unless `.AllowAnonymous()` (fallback policy).
 - 401: Problem Details `GENERAL.UNAUTHORIZED` + `WWW-Authenticate: Bearer ...`. 403 (any denied policy): `GENERAL.FORBIDDEN`.
 
