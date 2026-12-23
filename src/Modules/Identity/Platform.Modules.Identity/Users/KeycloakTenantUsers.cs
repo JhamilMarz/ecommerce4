@@ -22,6 +22,18 @@ internal sealed partial class KeycloakTenantUsers(
 
     private static readonly string[] _invitationActions = [PendingAction, "VERIFY_EMAIL"];
 
+    public async Task<bool?> IsTenantActiveAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        using var response = await http.GetAsync($"organizations/{tenantId:D}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        var organization = (Organization)await ReadAsync(response, typeof(Organization), cancellationToken);
+        return organization.Enabled ?? throw Unexpected(response.StatusCode);
+    }
+
     public async Task<TenantUser?> FindAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken)
     {
         using var response = await http.GetAsync($"{Members(tenantId)}/{userId:D}", cancellationToken);
@@ -342,6 +354,8 @@ internal sealed partial class KeycloakTenantUsers(
         Level = LogLevel.Error,
         Message = "User {UserId} of a failed invitation may still be a member of tenant {TenantId}, identity provider status {StatusCode}")]
     private static partial void LogStillMember(ILogger logger, Guid userId, Guid tenantId, int? statusCode);
+
+    private sealed record Organization(bool? Enabled);
 
     private sealed record Member(
         Guid? Id,

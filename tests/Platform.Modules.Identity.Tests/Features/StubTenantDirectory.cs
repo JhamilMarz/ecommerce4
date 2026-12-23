@@ -71,6 +71,9 @@ internal sealed class StubTenantDirectory : ITenantUsers
     public Task<Guid?> AddAsync(Guid tenantId, NewTenantUser user, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public Task<bool?> IsTenantActiveAsync(Guid tenantId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     /// <summary>Users an invitation was sent to, in order.</summary>
     public List<Guid> Invited { get; } = [];
 

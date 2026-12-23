@@ -6,7 +6,13 @@ namespace Platform.Modules.Identity.Users;
 /// </summary>
 internal interface ITenantUsers
 {
-    /// <summary>Reads one user of a tenant: the isolation check of every operation on one user.</summary>
+    /// <summary>Reads whether a tenant exists and is not suspended.</summary>
+    /// <param name="tenantId">Tenant id, also the organization id.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>Null when there is no such tenant, false when it is suspended.</returns>
+    Task<bool?> IsTenantActiveAsync(Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>Reads one user of a tenant:the isolation check of every operation on one user.</summary>
     /// <param name="tenantId">Tenant of the caller.</param>
     /// <param name="userId">Id of the user.</param>
     /// <param name="cancellationToken">Cancels the call.</param>

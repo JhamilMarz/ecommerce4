@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.Logging;
 using Platform.Modules.Identity.Domain;
+using Platform.Modules.Identity.Features;
 using Platform.Modules.Identity.Features.InviteUser;
 using Platform.Modules.Identity.Users;
 using Platform.SharedKernel.Results;
@@ -106,6 +107,9 @@ public sealed class InviteUserHandlerTests
         public List<(Guid TenantId, NewTenantUser User)> Added { get; } = [];
 
         public List<Guid> Invited { get; } = [];
+
+        public Task<bool?> IsTenantActiveAsync(Guid tenantId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<Guid?> AddAsync(Guid tenantId, NewTenantUser user, CancellationToken cancellationToken)
         {

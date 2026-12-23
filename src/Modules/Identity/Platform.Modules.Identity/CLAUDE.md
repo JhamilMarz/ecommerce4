@@ -4,10 +4,11 @@ Users of the tenants. Rules: [docs/architecture.md](../../../../docs/architectur
 
 ## Boundaries
 - Users live only in Keycloak: no table, no schema, no copy of names or emails.
-- Every call takes the tenant id from `ICurrentUser`, never from the request. Every operation on one user first reads it with `FindAsync`; null = not found.
+- Every call takes the tenant id from `ICurrentUser`, never from the request. Only exception: `InviteTenantUser` (platform admin, tenant of the route, checked first with `IsTenantActiveAsync`). Invitation shared in `Features/UserInvitation.cs`. Every operation on one user first reads it with `FindAsync`; null = not found.
 - Not tenants (Tenants), roles or permissions of users (Access).
 - Contracts and events published or consumed: none yet.
-- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409), `IDENTITY.USER_NOT_FOUND` (404), `IDENTITY.CANNOT_DISABLE_SELF` (422), `IDENTITY.CANNOT_ENABLE_SELF` (422: the token of a disabled user must not undo the disable), `IDENTITY.INVITATION_ACCEPTED` (422), `IDENTITY.USER_DISABLED` (422).
+- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409), `IDENTITY.USER_NOT_FOUND` (404), `IDENTITY.CANNOT_DISABLE_SELF` (422), `IDENTITY.CANNOT_ENABLE_SELF` (422: the token of a disabled user must not undo the disable), `IDENTITY.INVITATION_ACCEPTED` (422), `IDENTITY.USER_DISABLED` (422), `IDENTITY.TENANT_NOT_FOUND` (404), `IDENTITY.TENANT_SUSPENDED` (422).
+- `POST /api/identity/tenants/{tenantId}/users`: platform admin only, no permission.
 - Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`, `POST /api/identity/users/{id}/invitation`), `identity.users.read` (`GET /api/identity/users`, `GET /api/identity/users/{id}`), `identity.users.update` (`PUT /api/identity/users/{id}`, `POST /api/identity/users/{id}/disable` and `/enable`).
 
 ## Keycloak

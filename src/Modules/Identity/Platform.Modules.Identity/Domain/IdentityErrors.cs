@@ -9,6 +9,11 @@ internal static class IdentityErrors
 
     public static readonly Error UserNotFound = Error.NotFound("IDENTITY.USER_NOT_FOUND", "User not found");
 
+    public static readonly Error TenantNotFound = Error.NotFound("IDENTITY.TENANT_NOT_FOUND", "Tenant not found");
+
+    public static readonly Error TenantSuspended =
+        Error.BusinessRule("IDENTITY.TENANT_SUSPENDED", "The tenant is suspended");
+
     public static readonly Error CannotDisableSelf =
         Error.BusinessRule("IDENTITY.CANNOT_DISABLE_SELF", "You cannot disable yourself");
 

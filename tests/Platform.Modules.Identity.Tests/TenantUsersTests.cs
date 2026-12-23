@@ -197,6 +197,31 @@ public sealed class TenantUsersTests
         AssertFailure(exception, HttpStatusCode.Forbidden);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"enabled":true}""", true)]
+    [InlineData(HttpStatusCode.OK, """{"enabled":false}""", false)]
+    [InlineData(HttpStatusCode.NotFound, Hidden, null)]
+    public async Task IsTenantActiveAsync_Answer_ReadsTheOrganization(HttpStatusCode status, string body, bool? active)
+    {
+        var stub = new Stub(status, body);
+
+        Assert.Equal(active, await IsTenantActiveAsync(stub));
+        Assert.Equal(("GET", $"{Base}organizations/{TenantId}"), Assert.Single(stub.Calls));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, Hidden)]
+    [InlineData(HttpStatusCode.OK, Hidden)]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    public async Task IsTenantActiveAsync_UnexpectedAnswer_ThrowsWithTheStatus(HttpStatusCode status, string body)
+    {
+        var stub = new Stub(status, body);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => IsTenantActiveAsync(stub));
+
+        AssertFailure(exception, status);
+    }
+
     [Fact]
     public void AddServices_Module_RegistersTheUsers()
     {
@@ -219,6 +244,9 @@ public sealed class TenantUsersTests
 
         Assert.IsType<KeycloakTenantUsers>(provider.GetRequiredService<ITenantUsers>());
     }
+
+    private static Task<bool?> IsTenantActiveAsync(Stub stub) =>
+        stub.Users.IsTenantActiveAsync(Guid.Parse(TenantId), TestContext.Current.CancellationToken);
 
     private static Task<TenantUser?> FindAsync(Stub stub) =>
         stub.Users.FindAsync(Guid.Parse(TenantId), Guid.Parse(UserId), TestContext.Current.CancellationToken);

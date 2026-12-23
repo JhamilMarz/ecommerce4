@@ -7,6 +7,7 @@ using Platform.Keycloak;
 using Platform.Modules.Identity.Features.DisableUser;
 using Platform.Modules.Identity.Features.EnableUser;
 using Platform.Modules.Identity.Features.GetUser;
+using Platform.Modules.Identity.Features.InviteTenantUser;
 using Platform.Modules.Identity.Features.InviteUser;
 using Platform.Modules.Identity.Features.ListUsers;
 using Platform.Modules.Identity.Features.ResendInvitation;
@@ -36,6 +37,7 @@ public sealed class IdentityModule : IModule
 
         // One line per validator; without it the pipeline skips the validation. Mediator registers the handlers.
         services.AddScoped<IValidator<InviteUserCommand>, InviteUserValidator>();
+        services.AddScoped<IValidator<InviteTenantUserCommand>, InviteTenantUserValidator>();
         services.AddScoped<IValidator<ListUsersQuery>, ListUsersValidator>();
         services.AddScoped<IValidator<UpdateUserCommand>, UpdateUserValidator>();
     }
@@ -44,6 +46,7 @@ public sealed class IdentityModule : IModule
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         endpoints.MapInviteUser();
+        endpoints.MapInviteTenantUser();
         endpoints.MapResendInvitation();
         endpoints.MapGetUser();
         endpoints.MapListUsers();

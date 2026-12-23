@@ -2,7 +2,6 @@ using FluentValidation;
 using Mediator;
 using Microsoft.Extensions.Logging;
 using Platform.Auth;
-using Platform.Modules.Identity.Domain;
 using Platform.Modules.Identity.Users;
 using Platform.SharedKernel.Results;
 
@@ -22,28 +21,14 @@ internal sealed record InviteUserCommand(
     string FirstName,
     string LastName,
     string Locale,
-    string TimeZone) : ICommand<Result<InviteUserResponse>>;
-
-/// <param name="Id">User id.</param>
-/// <param name="InvitationSent">False: the user exists, but the email could not be sent.</param>
-internal sealed record InviteUserResponse(Guid Id, bool InvitationSent);
+    string TimeZone) : ICommand<Result<InviteUserResponse>>, IInvitedUser;
 
 internal sealed class InviteUserValidator : AbstractValidator<InviteUserCommand>
 {
-    public InviteUserValidator()
-    {
-        // One code per field: the first rule that fails.
-        RuleLevelCascadeMode = CascadeMode.Stop;
-
-        RuleFor(command => command.Email).RequiredEmail();
-        RuleFor(command => command.FirstName).RequiredPersonName();
-        RuleFor(command => command.LastName).RequiredPersonName();
-        RuleFor(command => command.Locale).RequiredLocale();
-        RuleFor(command => command.TimeZone).RequiredTimeZone();
-    }
+    public InviteUserValidator() => Include(new InvitedUserValidator());
 }
 
-internal sealed partial class InviteUserHandler(
+internal sealed class InviteUserHandler(
     ITenantUsers users,
     ICurrentUser currentUser,
     ILogger<InviteUserHandler> logger) : ICommandHandler<InviteUserCommand, Result<InviteUserResponse>>
@@ -56,47 +41,6 @@ internal sealed partial class InviteUserHandler(
         var tenantId = currentUser.Tenant?.Id
             ?? throw new InvalidOperationException("The current user has no tenant.");
 
-        var user = new NewTenantUser(
-            command.Email,
-            command.FirstName,
-            command.LastName,
-            command.Locale,
-            command.TimeZone);
-        if (await users.AddAsync(tenantId, user, cancellationToken) is not { } id)
-        {
-            return IdentityErrors.EmailTaken;
-        }
-
-        LogInvited(logger, id, tenantId);
-        return new InviteUserResponse(id, await TrySendInvitationAsync(id, cancellationToken));
+        return await UserInvitation.InviteAsync(users, logger, tenantId, command, cancellationToken);
     }
-
-    // The user already exists, so a failed email is not a failed request.
-    private async Task<bool> TrySendInvitationAsync(Guid id, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await users.SendInvitationAsync(id, cancellationToken);
-            return true;
-        }
-        catch (HttpRequestException exception)
-        {
-            LogNotSent(logger, id, (int?)exception.StatusCode);
-            return false;
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // Timeout of the provider.
-            LogNotSent(logger, id, null);
-            return false;
-        }
-    }
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "User {UserId} invited to tenant {TenantId}")]
-    private static partial void LogInvited(ILogger logger, Guid userId, Guid tenantId);
-
-    [LoggerMessage(
-        Level = LogLevel.Warning,
-        Message = "Invitation email of user {UserId} not sent, identity provider status {StatusCode}")]
-    private static partial void LogNotSent(ILogger logger, Guid userId, int? statusCode);
 }
