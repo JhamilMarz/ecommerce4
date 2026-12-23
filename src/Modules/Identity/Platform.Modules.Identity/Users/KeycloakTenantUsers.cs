@@ -100,6 +100,22 @@ internal sealed partial class KeycloakTenantUsers(
         Require(response, HttpStatusCode.NoContent);
     }
 
+    // Only this field: Keycloak keeps the others.
+    public async Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken)
+    {
+        using var response = await http.PutAsJsonAsync(
+            $"{Users}/{userId:D}",
+            new JsonObject { ["enabled"] = enabled },
+            cancellationToken);
+        Require(response, HttpStatusCode.NoContent);
+    }
+
+    public async Task EndSessionsAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        using var response = await http.PostAsync($"{Users}/{userId:D}/logout", content: null, cancellationToken);
+        Require(response, HttpStatusCode.NoContent);
+    }
+
     private static string Members(Guid tenantId) => $"organizations/{tenantId:D}/members";
 
     private static JsonObject Representation(NewTenantUser user) => new()

@@ -13,6 +13,7 @@ public sealed partial class FakeKeycloak
     private const string Realm = "/admin/realms/platform/";
 
     private readonly ConcurrentQueue<(Guid UserId, string Query)> _invitations = new();
+    private readonly ConcurrentQueue<(Guid UserId, string Write)> _userWrites = new();
     private readonly Lock _usersLock = new();
 
     /// <summary>Users by id, as Keycloak represents them. Never changed in place.</summary>
@@ -23,6 +24,12 @@ public sealed partial class FakeKeycloak
 
     /// <summary>Emails sent, with the query of the request.</summary>
     public IReadOnlyCollection<(Guid UserId, string Query)> Invitations => _invitations;
+
+    /// <summary>Updates of users and ends of their sessions, in order.</summary>
+    public IReadOnlyCollection<(Guid UserId, string Write)> UserWrites => _userWrites;
+
+    /// <summary>While true, no session can be ended.</summary>
+    public bool FailingLogouts { get; set; }
 
     /// <summary>While true, no user can join an organization.</summary>
     public bool FailingJoins { get; set; }
@@ -76,6 +83,7 @@ public sealed partial class FakeKeycloak
             ("POST", ["users"]) => await CreateUserAsync(request, cancellationToken),
             ("GET", ["users"]) => SearchUsers(uri),
             ("PUT", ["users", var user]) => await UpdateUserAsync(request, Guid.Parse(user), cancellationToken),
+            ("POST", ["users", var user, "logout"]) => Logout(Guid.Parse(user)),
             ("PUT", ["users", var user, "execute-actions-email"]) => SendEmail(Guid.Parse(user), uri),
             ("GET", ["organizations", "members", var user, "organizations"]) => OrganizationsOf(Guid.Parse(user)),
             ("GET", ["organizations", var organization, "members"]) => SearchMembers(Guid.Parse(organization), uri),
@@ -132,7 +140,19 @@ public sealed partial class FakeKeycloak
             updated[name] = value?.DeepClone();
         }
 
+        _userWrites.Enqueue((id, "update"));
         Users[id] = updated;
+        return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    private HttpResponseMessage Logout(Guid userId)
+    {
+        if (FailingLogouts || !Users.ContainsKey(userId))
+        {
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }
+
+        _userWrites.Enqueue((userId, "logout"));
         return new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
@@ -142,9 +162,13 @@ public sealed partial class FakeKeycloak
         var user = (await request.Content!.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
         foreach (var name in (string[])["email", "username"])
         {
+            // An update may carry only some fields.
+            if (user[name] is { } value)
+            {
 #pragma warning disable CA1308 // The behavior of Keycloak.
-            user[name] = user[name]!.GetValue<string>().ToLowerInvariant();
+                user[name] = value.GetValue<string>().ToLowerInvariant();
 #pragma warning restore CA1308
+            }
         }
 
         return user;

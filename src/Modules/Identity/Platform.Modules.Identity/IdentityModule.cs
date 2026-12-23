@@ -4,6 +4,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Platform.Keycloak;
+using Platform.Modules.Identity.Features.DisableUser;
+using Platform.Modules.Identity.Features.EnableUser;
 using Platform.Modules.Identity.Features.GetUser;
 using Platform.Modules.Identity.Features.InviteUser;
 using Platform.Modules.Identity.Features.ListUsers;
@@ -41,5 +43,7 @@ public sealed class IdentityModule : IModule
         endpoints.MapInviteUser();
         endpoints.MapGetUser();
         endpoints.MapListUsers();
+        endpoints.MapDisableUser();
+        endpoints.MapEnableUser();
     }
 }

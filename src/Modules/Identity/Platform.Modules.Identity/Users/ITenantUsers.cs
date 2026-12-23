@@ -43,6 +43,23 @@ internal interface ITenantUsers
     /// <param name="userId">Id of the user.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     Task SendInvitationAsync(Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Lets a user sign in and refresh tokens, or stops it. The sessions stay: see <see cref="EndSessionsAsync"/>.
+    /// The caller has checked that the user belongs to its tenant.
+    /// </summary>
+    /// <param name="userId">Id of the user.</param>
+    /// <param name="enabled">Whether the user can sign in.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ends every session of a user, so its refresh tokens stop working. The caller has checked that the user
+    /// belongs to its tenant.
+    /// </summary>
+    /// <param name="userId">Id of the user.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    Task EndSessionsAsync(Guid userId, CancellationToken cancellationToken);
 }
 
 /// <summary>Validated data of a user to create. Holds personal data: never log it.</summary>

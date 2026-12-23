@@ -30,6 +30,9 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
     /// <summary>Role with <c>identity.users.read</c> in every tenant.</summary>
     public static readonly Guid UserReaderRole = Guid.Parse("44444444-4444-4444-4444-444444444444");
 
+    /// <summary>Role with <c>identity.users.update</c> in every tenant.</summary>
+    public static readonly Guid UserUpdaterRole = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
     private readonly HostFactory _factory = new();
     private WebApplicationFactory<Program>? _host;
     private NpgsqlDataSource? _database;
@@ -93,6 +96,10 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
     public HttpClient CreateTenantUserClient(Guid tenantId, params Guid[] roleIds) =>
         CreateClient(_factory.Issuer.CreateTenantUserToken(Guid.NewGuid(), "acme", tenantId, roleIds));
 
+    /// <summary>As <see cref="CreateTenantUserClient(Guid, Guid[])"/>, for a known user.</summary>
+    public HttpClient CreateClientOfUser(Guid userId, Guid tenantId, params Guid[] roleIds) =>
+        CreateClient(_factory.Issuer.CreateTenantUserToken(userId, "acme", tenantId, roleIds));
+
     private HttpClient CreateClient(string token)
     {
         var client = _host!.CreateClient();
@@ -132,6 +139,7 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
                     [SettingsEditorRole] = new HashSet<string> { "tenants.settings.update" },
                     [UserInviterRole] = new HashSet<string> { "identity.users.invite" },
                     [UserReaderRole] = new HashSet<string> { "identity.users.read" },
+                    [UserUpdaterRole] = new HashSet<string> { "identity.users.update" },
                 });
     }
 }

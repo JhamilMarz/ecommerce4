@@ -8,4 +8,10 @@ internal static class IdentityErrors
     public static readonly Error EmailTaken = Error.Conflict("IDENTITY.EMAIL_TAKEN", "Email already in use");
 
     public static readonly Error UserNotFound = Error.NotFound("IDENTITY.USER_NOT_FOUND", "User not found");
+
+    public static readonly Error CannotDisableSelf =
+        Error.BusinessRule("IDENTITY.CANNOT_DISABLE_SELF", "You cannot disable yourself");
+
+    public static readonly Error CannotEnableSelf =
+        Error.BusinessRule("IDENTITY.CANNOT_ENABLE_SELF", "You cannot enable yourself");
 }

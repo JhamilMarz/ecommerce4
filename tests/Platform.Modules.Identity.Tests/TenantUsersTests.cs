@@ -158,6 +158,45 @@ public sealed class TenantUsersTests
         AssertFailure(exception, status);
     }
 
+    [Theory]
+    [InlineData(true, """{"enabled":true}""")]
+    [InlineData(false, """{"enabled":false}""")]
+    public async Task SetEnabledAsync_User_SendsOnlyThatField(bool enabled, string body)
+    {
+        var stub = new Stub(HttpStatusCode.NoContent, string.Empty);
+
+        await stub.Users.SetEnabledAsync(Guid.Parse(UserId), enabled, TestContext.Current.CancellationToken);
+
+        Assert.Equal(("PUT", $"{Base}users/{UserId}"), Assert.Single(stub.Calls));
+        Assert.Equal(body, Assert.Single(stub.Bodies));
+    }
+
+    [Fact]
+    public async Task EndSessionsAsync_User_LogsTheUserOut()
+    {
+        var stub = new Stub(HttpStatusCode.NoContent, string.Empty);
+
+        await stub.Users.EndSessionsAsync(Guid.Parse(UserId), TestContext.Current.CancellationToken);
+
+        Assert.Equal(("POST", $"{Base}users/{UserId}/logout"), Assert.Single(stub.Calls));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Changes_UnexpectedAnswer_ThrowWithTheStatus(bool sessions)
+    {
+        var stub = new Stub(HttpStatusCode.Forbidden, Hidden);
+        var id = Guid.Parse(UserId);
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => sessions
+            ? stub.Users.EndSessionsAsync(id, cancellation)
+            : stub.Users.SetEnabledAsync(id, enabled: false, cancellation));
+
+        AssertFailure(exception, HttpStatusCode.Forbidden);
+    }
+
     [Fact]
     public void AddServices_Module_RegistersTheUsers()
     {
@@ -213,16 +252,23 @@ public sealed class TenantUsersTests
         /// <summary>Requests as received, with the absolute URI.</summary>
         public List<(string Method, string Uri)> Calls { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(
+        /// <summary>Bodies of the requests that have one.</summary>
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             Calls.Add((request.Method.Method, request.RequestUri!.AbsoluteUri));
+            if (request.Content is not null)
+            {
+                Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
+            }
 
-            return Task.FromResult(new HttpResponseMessage(_status)
+            return new HttpResponseMessage(_status)
             {
                 Content = new StringContent(_body, Encoding.UTF8, "application/json"),
-            });
+            };
         }
     }
 }

@@ -2,7 +2,7 @@ using Platform.Modules.Identity.Users;
 
 namespace Platform.Modules.Identity.Tests.Features;
 
-/// <summary>The reads of <see cref="ITenantUsers"/>: records the calls and answers what the test sets.</summary>
+/// <summary><see cref="ITenantUsers"/> without invitations: records the calls and answers what the test sets.</summary>
 internal sealed class StubTenantDirectory : ITenantUsers
 {
     public TenantUser? User { get; set; }
@@ -39,6 +39,24 @@ internal sealed class StubTenantDirectory : ITenantUsers
     {
         Lists.Add((tenantId, search, page, pageSize));
         return Task.FromResult(List);
+    }
+
+    /// <summary>Changes of users, in order.</summary>
+    public List<(string Call, Guid UserId, CancellationToken Cancellation)> Writes { get; } = [];
+
+    /// <summary>While set, ending the sessions fails.</summary>
+    public Exception? SessionsFailure { get; set; }
+
+    public Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken)
+    {
+        Writes.Add((enabled ? "enable" : "disable", userId, cancellationToken));
+        return Task.CompletedTask;
+    }
+
+    public Task EndSessionsAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        Writes.Add(("logout", userId, cancellationToken));
+        return SessionsFailure is null ? Task.CompletedTask : Task.FromException(SessionsFailure);
     }
 
     public Task<Guid?> AddAsync(Guid tenantId, NewTenantUser user, CancellationToken cancellationToken) =>
