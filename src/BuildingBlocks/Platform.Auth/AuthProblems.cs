@@ -27,6 +27,7 @@ internal static class AuthProblems
     {
         ArgumentNullException.ThrowIfNull(context);
         context.HandleResponse();
+        SecurityLog.LogChallenge(context.HttpContext, context.AuthenticateFailure);
         if (context.Response.HasStarted)
         {
             return Task.CompletedTask;

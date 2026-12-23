@@ -54,6 +54,11 @@ public static class PlatformAuthExtensions
         ArgumentNullException.ThrowIfNull(app);
 
         app.UseAuthentication();
+        app.Use(static async (context, next) =>
+        {
+            await SecurityLog.LogRejectedTokenAsync(context).ConfigureAwait(false);
+            await next(context).ConfigureAwait(false);
+        });
         app.UseRequestIdentityScope();
         app.UseAuthorization();
         return app;

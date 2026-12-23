@@ -21,6 +21,11 @@ internal sealed class ProblemAuthorizationResultHandler : IAuthorizationMiddlewa
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(authorizeResult);
 
+        if (authorizeResult.Forbidden)
+        {
+            SecurityLog.LogForbidden(context);
+        }
+
         await _default.HandleAsync(next, context, policy, authorizeResult).ConfigureAwait(false);
 
         // Forbid only sets the status; the body is written here.

@@ -50,11 +50,11 @@ internal sealed class JwtBearerOptionsSetup(IOptions<PlatformAuthOptions> auth, 
     {
         if (context.Principal?.FindFirst("typ")?.Value != "Bearer")
         {
-            context.Fail("Not an access token");
+            context.Fail(SecurityLog.NotAccessToken);
         }
         else if (!Guid.TryParse(context.Principal.FindFirst("sub")?.Value, out _))
         {
-            context.Fail("Invalid subject");
+            context.Fail(SecurityLog.InvalidSubject);
         }
 
         return Task.CompletedTask;

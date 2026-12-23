@@ -26,7 +26,7 @@ Inject `ICurrentUser` (scoped, registered by `AddPlatformAuth`); never read raw 
 - No tenant (null): zero or several organizations, malformed JSON, key outside `[a-z0-9_]{3,30}`, missing/invalid id. Logged once per request at `Warning` with the user id only (not for platform admins, who have no tenant by design).
 - `IsPlatformAdmin` only from `realm_access.roles` containing `platform-admin`; `roles` never grants it.
 - Log scope and error log: `UsePlatformAuth` adds `TenantId`/`UserId` (ids only) to the log scope after authentication; unhandled exceptions store them as `tenant_id`/`user_id`. Anonymous: neither; no tenant: only `UserId`. Implemented through the internal `IRequestIdentitySource` of `Platform.Web`.
-- A token whose `sub` is not a Guid is rejected: 401 `GENERAL.UNAUTHORIZED`.
+- A token whose `sub` is not a Guid is rejected: 401 `GENERAL.UNAUTHORIZED`. Security log (category `Platform.Auth.Security`, `Warning`): one entry per rejected token (failure type; anonymous endpoints too), per 401 without token (`MissingToken`) and per 403 (user and tenant ids). Route template only, never the path or the exception message.
 ### Permission check
 Inject `IPermissionChecker` (scoped): `HasPermissionAsync("x.y.z", ct)`; bad name → `ArgumentException`; false for no tenant/roles/unknown role.
 - Host registers `IPermissionSource` (tenant id → role id → permissions); missing → `InvalidOperationException` at first check.

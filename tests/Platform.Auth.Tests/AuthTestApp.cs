@@ -42,13 +42,25 @@ internal static class AuthTestApp
         return builder;
     }
 
-    public static async Task<WebApplication> StartAsync(FakeJwtIssuer issuer, ILoggerProvider? logs = null)
+    /// <summary>Same as <see cref="ForbiddenPath"/>, with data in the path.</summary>
+    public const string ForbiddenItemRoute = "/forbidden/{name}";
+
+    /// <param name="issuer">Issuer the app trusts.</param>
+    /// <param name="logs">Extra log provider.</param>
+    /// <param name="allLevels">False keeps the default log filters of a service.</param>
+    public static async Task<WebApplication> StartAsync(
+        FakeJwtIssuer issuer,
+        ILoggerProvider? logs = null,
+        bool allLevels = true)
     {
         var builder = CreateBuilder();
         if (logs is not null)
         {
             builder.Logging.AddProvider(logs);
-            builder.Logging.SetMinimumLevel(LogLevel.Trace);
+            if (allLevels)
+            {
+                builder.Logging.SetMinimumLevel(LogLevel.Trace);
+            }
         }
 
         builder.Services.TrustFakeJwtIssuer(issuer);
@@ -65,6 +77,8 @@ internal static class AuthTestApp
         app.MapGet(MePath, static (ICurrentUser user) => TypedResults.Ok(MeDto.From(user)));
         app.MapGet(AnonymousMePath, static (ICurrentUser user) => TypedResults.Ok(MeDto.From(user))).AllowAnonymous();
         app.MapGet(ForbiddenPath, static () => TypedResults.Ok("never")).RequireAuthorization("never");
+
+        app.MapGet(ForbiddenItemRoute, static (string name) => TypedResults.Ok(name)).RequireAuthorization("never");
 
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
