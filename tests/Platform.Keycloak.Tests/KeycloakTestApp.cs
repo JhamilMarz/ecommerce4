@@ -3,6 +3,8 @@ using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
@@ -111,6 +113,8 @@ internal sealed class KeycloakTestApp : IDisposable
                 ["Platform:Keycloak:ClientSecret"] = StubCredential,
             })
             .Build());
+        // Development: the stub Keycloak is reached over http.
+        services.AddSingleton<IHostEnvironment>(new HostingEnvironment { EnvironmentName = Environments.Development });
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs));
         services.AddSingleton<TimeProvider>(Time);
         services.AddKeycloakAdminClient<AdminClient>().ConfigurePrimaryHttpMessageHandler(() => AdminApi);

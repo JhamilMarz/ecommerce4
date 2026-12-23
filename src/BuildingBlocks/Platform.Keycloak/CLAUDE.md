@@ -10,7 +10,7 @@ services.AddKeycloakAdminClient<KeycloakTenantOrganizations>();   // returns IHt
 internal sealed class KeycloakTenantOrganizations(HttpClient http) : ITenantOrganizations
 // BaseAddress = <BaseUrl>/admin/realms/<Realm>/ → relative URIs, no leading slash: "organizations".
 ```
-- Options `Platform:Keycloak` (`PlatformKeycloakOptions`): `BaseUrl` (as this service reaches Keycloak; not the `Platform.Auth` authority), `Realm`, `ClientId`, `ClientSecret`. Missing or invalid → startup fails naming the key.
+- Options `Platform:Keycloak` (`PlatformKeycloakOptions`): `BaseUrl` (as this service reaches Keycloak; not the `Platform.Auth` authority; https outside `Development`), `Realm`, `ClientId`, `ClientSecret`. Missing or invalid → startup fails naming the key.
 - Token: client credentials, one per process, shared by concurrent calls, renewed 30 s before expiry. Failures are not cached.
 - 401 → new token, request repeated once with its body; a second 401 is returned.
 - 10 s per attempt (`TaskCanceledException` with inner `TimeoutException`). Failed token request → `HttpRequestException`.

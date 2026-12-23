@@ -1,9 +1,11 @@
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Platform.Keycloak;
 
 /// <summary>Fails startup with the full key of every missing or invalid <see cref="PlatformKeycloakOptions"/> value.</summary>
-internal sealed class PlatformKeycloakOptionsValidator : IValidateOptions<PlatformKeycloakOptions>
+internal sealed class PlatformKeycloakOptionsValidator(IHostEnvironment environment)
+    : IValidateOptions<PlatformKeycloakOptions>
 {
     private const string Prefix = PlatformKeycloakOptions.SectionName + ":";
 
@@ -25,6 +27,10 @@ internal sealed class PlatformKeycloakOptionsValidator : IValidateOptions<Platfo
         {
             failures.Add(
                 $"{Prefix}{nameof(options.BaseUrl)} must be an absolute http or https URL without user, query or fragment.");
+        }
+        else if (url.Scheme != Uri.UriSchemeHttps && !environment.IsDevelopment())
+        {
+            failures.Add($"{Prefix}{nameof(options.BaseUrl)} must use https outside Development.");
         }
 
         if (string.IsNullOrWhiteSpace(options.Realm))
