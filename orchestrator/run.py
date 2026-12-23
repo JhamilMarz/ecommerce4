@@ -8,6 +8,7 @@ Usage: python3 orchestrator/run.py [--dry-run | --once | --approve ID | --resume
 import argparse
 import contextlib
 import dataclasses
+import enum
 import fcntl
 import functools
 import json
@@ -24,6 +25,7 @@ from typing import IO, NamedTuple
 
 import agents
 import backlog
+import blocker
 import cpu_limit
 import efficiency
 import gate
@@ -79,6 +81,13 @@ LOCK_NAME = "orchestrator.lock"
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
 RulesCheck = Callable[[], tuple[bool, list[str]]]
+Workers = tuple[Agent, Agent, Gate, RulesCheck]  # Implementer, reviewer, gate and rules check.
+
+
+class Outcome(enum.Enum):
+    DONE = enum.auto()
+    STOPPED = enum.auto()  # The task needs the owner: it is blocked or waits for an approval.
+    SET_ASIDE = enum.auto()  # The task waits in git for the task that fixes its blocker.
 
 
 class OrchestratorError(Exception):
@@ -107,12 +116,17 @@ class Totals:
         return f"Run total: {self.tasks} tasks, {self.turns} turns, {self.cost:.4f} USD estimated"
 
 
+class Cause(NamedTuple):
+    path: str  # Relative to the repository.
+    line: str  # The path and the text as the agent wrote them.
+
+
 class Failure(NamedTuple):
     step: str
     output: str
     attempts: int
     report: str = ""  # The last answer of the implementer; it often says what the owner must do.
-    blocker: str = ""  # The causes outside the task that ended the retries.
+    causes: tuple[Cause, ...] = ()  # The blockers outside the task that ended the retries.
 
 
 class StopNow(BaseException):
@@ -235,7 +249,8 @@ def _git(root: Path, *arguments: str, index: Path | None = None) -> str:
     except OSError as error:
         raise OrchestratorError(f"cannot run git: {error}") from error
     if process.returncode != 0:
-        raise OrchestratorError(f"git {arguments[0]} failed: {process.stderr.strip()}")
+        # A merge reports its conflicts on stdout.
+        raise OrchestratorError(f"git {arguments[0]} failed: {process.stderr.strip() or process.stdout.strip()}")
     return process.stdout
 
 
@@ -461,18 +476,22 @@ def _check(
     return None
 
 
-def _blockers(task: Task, answer: str, root: Path) -> str:
-    """Return the blockers of an answer that name a file outside `Allowed paths`, one per line.
+def _blockers(task: Task, answer: str, root: Path) -> tuple[Cause, ...]:
+    """Return the blockers of an answer that name a file outside `Allowed paths`.
 
     Another implementer run cannot fix these. A blocker without a file does not say that, so it is not one of them.
     """
-    lines = []
+    causes = []
     for finding in agents.parse_followups(answer):
         # Agents also write absolute paths and line numbers, which must not put an allowed file outside.
         path = re.sub(r":\d+$", "", finding["path"].strip()).removeprefix(f"{root}/").removeprefix("./")
         if finding["type"] == "blocker" and path and not backlog.is_allowed(path, task.allowed_paths, task.rules):
-            lines.append(f"- {finding['path']}: {finding['text']}")
-    return "\n".join(lines)
+            causes.append(Cause(path, f"{finding['path']}: {finding['text']}"))
+    return tuple(causes)
+
+
+def _cause_list(causes: tuple[Cause, ...]) -> str:
+    return "\n".join(f"- {cause.line}" for cause in causes)
 
 
 def complete(
@@ -537,9 +556,9 @@ def complete(
             failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings)
             _settle(records, failure.step if failure else "passed")
             # Only of an answer of this run: the owner may have fixed what the one of a resumed task reported.
-            if failure and failure.step.startswith(GATE_STEP) and (blocker := _blockers(task, report, root)):
-                print(f"{task.id}: the cause is outside the task, stopping\n{blocker}", flush=True)
-                return failure._replace(report=report, blocker=blocker)
+            if failure and failure.step.startswith(GATE_STEP) and (causes := _blockers(task, report, root)):
+                print(f"{task.id}: the cause is outside the task, stopping\n{_cause_list(causes)}", flush=True)
+                return failure._replace(report=report, causes=causes)
             if failure and stuck:
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return failure._replace(report=report)
@@ -599,8 +618,8 @@ def _block(task: Task, failure: Failure, findings: list[dict[str, str]], root: P
     report = root / _failure_name(task.id)
     text = f"# {task.id} failed\n\n- Step: {failure.step}\n- Attempts: {failure.attempts}\n"
     text += f"\n~~~\n{failure.output}\n~~~\n"
-    if failure.blocker:
-        text += f"\n## Blocker\n\n{failure.blocker}\n"
+    if failure.causes:
+        text += f"\n## Blocker\n\n{_cause_list(failure.causes)}\n"
     if failure.report:
         text += f"\n{REPORT_HEADING}\n\n{failure.report}\n"
     text += f"\n{FINDINGS_HEADING}\n\n"
@@ -639,12 +658,77 @@ def _print_summary(root: Path) -> None:
         print(f"{label} ({len(ids)}): {', '.join(ids) or '-'}")
 
 
-def _pause(task: Task, root: Path) -> None:
-    """Undo an attempt that the usage limit or the owner stopped, so that the task starts again from scratch."""
+def _discard_changes(root: Path) -> None:
+    """Give the working tree the content of the last commit."""
     _git(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
     _git(root, "clean", "--quiet", "-d", "--force")
     shutil.rmtree(root / PROPOSAL, ignore_errors=True)
+
+
+def _pause(task: Task, root: Path) -> None:
+    """Undo an attempt that the usage limit or the owner stopped, so that the task starts again from scratch."""
+    _discard_changes(root)
     backlog.set_status(task.id, "todo", root / "backlog")
+
+
+def _fix_refusal(task: Task, causes: tuple[Cause, ...], fixed: set[str], root: Path) -> str:
+    """Return why the blocker of a task waits for the owner, or an empty string when a task may fix it."""
+    if task.fixes:
+        return f"it is itself the fix of a blocker of {task.fixes}"
+    if task.id in fixed:
+        return "this run already fixed a blocker of it"
+    # Its changes would conflict with the new entry of the index.
+    if any(backlog.is_allowed(name, task.allowed_paths, task.rules) for name in (INDEX, INBOX, METRICS)):
+        return "it changes the backlog"
+    paths = {cause.path for cause in causes}
+    if len(paths) > 1:
+        return f"the causes are in {len(paths)} files"
+    return blocker.refusal(paths.pop(), functools.partial(_git, root))
+
+
+def _start_fix(task: Task, failure: Failure, fixed: set[str], root: Path) -> bool:
+    """Set the changes of a blocked task aside and commit a new task that fixes its blocker.
+
+    Returns False, with the working tree of the blocked task as it was, when the owner must fix it.
+    """
+    if reason := _fix_refusal(task, failure.causes, fixed, root):
+        print(f"{task.id}: no automatic fix of the blocker: {reason}")
+        return False
+    git = functools.partial(_git, root)
+    directory = root / "backlog"
+    index = (root / INDEX).read_bytes()
+    fix_id = backlog.next_change_id(directory)
+    name = f"{backlog.CHANGES_EPIC}/{fix_id}-fix-blocker.md"
+    path = failure.causes[0].path
+    text = blocker.task_text(
+        fix_id, task.id, path, [cause.line for cause in failure.causes], f"{failure.step}\n{failure.output}"
+    )
+    item = None
+    try:
+        # In git before anything else changes; the backlog files are not part of the task.
+        item = blocker.save(task.id, fix_id, (INDEX, INBOX, METRICS), git)
+        (directory / name).parent.mkdir(exist_ok=True)
+        (directory / name).write_bytes(text.encode(errors="replace"))
+        backlog.add_task(fix_id, name, directory)
+        if problems := backlog.validate(directory):
+            raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
+        # Committed, so that the fix starts from a clean working tree, also in a later run.
+        git("reset", "--quiet")
+        git("add", "--", INDEX, f"backlog/{name}", *([METRICS] if (root / METRICS).is_file() else []))
+        git("commit", "--quiet", "-m", f"chore(backlog): add {fix_id} to fix the blocker of {task.id}")
+    except (OrchestratorError, backlog.BacklogError, OSError) as error:
+        git("reset", "--quiet")
+        (directory / name).unlink(missing_ok=True)
+        _restore(root / INDEX, index)
+        if item:
+            blocker.drop(item, git)
+        print(f"{task.id}: no automatic fix of the blocker: {error}")
+        return False
+    # Without its failure file, the working tree no longer counts as the complete changes of the task.
+    (root / _failure_name(task.id)).unlink()
+    _discard_changes(root)
+    print(f"{task.id}: its changes are set aside in {item.reference}, {fix_id} fixes {path} first", flush=True)
+    return True
 
 
 def _run_task(
@@ -655,10 +739,14 @@ def _run_task(
     check_rules: RulesCheck,
     root: Path,
     totals: Totals,
+    fixed: set[str],
     resumed: str | None = None,
     kept: list[dict[str, str]] | None = None,
-) -> bool:
-    """Run one task to its commit, approval or block; `kept` has the findings of the blocked task it resumes."""
+) -> Outcome:
+    """Run one task to its commit, approval or block; `kept` has the findings of the blocked task it resumes.
+
+    `fixed` has the tasks that already used their automatic fix of a blocker in this run.
+    """
     backlog.set_status(task.id, "doing", root / "backlog")
     totals.groups.add(efficiency.group_of(task.id))
     findings = list(kept or [])
@@ -687,16 +775,130 @@ def _run_task(
         if _proposals(root):
             backlog.set_status(task.id, "approval", root / "backlog")
             print(f"{task.id}: needs your approval, run: python3 orchestrator/run.py --approve {task.id}")
-            return False
+            return Outcome.STOPPED
         if failure := _commit(task, root):
             _restore(root / INBOX, inbox)
-    if failure:
-        _block(task, failure, findings, root)
-        blocked = {"task": task.id, "role": "orchestrator", "outcome": "blocked", "step": failure.step}
-        _append(METRICS, [blocked], root)
-    else:
+    if failure is None:
         totals.tasks += 1
-    return failure is None
+        return Outcome.DONE
+    _block(task, failure, findings, root)
+    if failure.causes and _start_fix(task, failure, fixed, root):
+        return Outcome.SET_ASIDE
+    blocked = {"task": task.id, "role": "orchestrator", "outcome": "blocked", "step": failure.step}
+    _append(METRICS, [blocked], root)
+    return Outcome.STOPPED
+
+
+def _start(task: Task, workers: Workers, root: Path, totals: Totals, fixed: set[str]) -> Outcome:
+    """Run a `todo` task; an attempt that the usage limit or the owner stops is undone."""
+    try:
+        return _run_task(task, *workers, root, totals, fixed)
+    except UsageLimitReached as limit:
+        print(f"{task.id}: plan usage limit reached, the attempt was undone and the task is todo again")
+        print(limit)
+        raise
+    except StopNow:
+        print(f"{task.id}: stopped, the attempt was undone and the task is todo again")
+        raise
+
+
+def _continue(task: Task, workers: Workers, root: Path, totals: Totals, fixed: set[str]) -> Outcome:
+    """Run a blocked task on its changes in the working tree; they are kept when the usage limit or the owner stops it.
+
+    The implementer runs only when the gate or the reviewer still finds a problem.
+    """
+    # Checked here, because the implementer must not undo changes of the owner.
+    index = (root / INDEX).read_bytes()
+    if violations := _path_violations(task, root, index, _read(root / INBOX), _read(root / METRICS)):
+        raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
+    failure_file = root / _failure_name(task.id)
+    content = _read(failure_file)
+    report, findings = _read_failure(content or b"")
+    failure_file.unlink(missing_ok=True)
+    try:
+        return _run_task(task, *workers, root, totals, fixed, report, findings)
+    except BaseException as error:
+        # With the changes set aside, the working tree may be incomplete, and the file would say that it is not.
+        if _set_aside_of(task.id, root) is None:
+            _restore(failure_file, content)
+        backlog.set_status(task.id, "blocked", root / "backlog")
+        if isinstance(error, StopNow):
+            print(f"{task.id}: stopped, the changes are kept and the task is still blocked")
+        elif isinstance(error, UsageLimitReached):
+            print(f"{task.id}: plan usage limit reached, the changes are kept and the task is still blocked")
+            print(error)
+        raise
+
+
+def _set_aside_of(task_id: str, root: Path) -> blocker.SetAside | None:
+    items = blocker.set_aside(functools.partial(_git, root))
+    return next((item for item in items if item.task_id == task_id), None)
+
+
+def _next_set_aside(root: Path) -> blocker.SetAside | None:
+    """Return the first changes set aside that can be finished: the fix is done or can run."""
+    statuses = {entry["id"]: entry["status"] for entry in backlog.load_index(root / "backlog")}
+    for item in blocker.set_aside(functools.partial(_git, root)):
+        if statuses.get(item.task_id) == "blocked" and statuses.get(item.fix_id) in ("todo", "done"):
+            return item
+    return None
+
+
+def _finish_set_aside(
+    item: blocker.SetAside,
+    workers: Workers,
+    root: Path,
+    totals: Totals,
+    fixed: set[str],
+    halted: Callable[[], str],
+) -> Outcome:
+    """Run the fix a task waits for, unless it ran before, then put the changes of the task back and continue it.
+
+    Needs a clean working tree. `SET_ASIDE`: the run was halted before the end, a later one can go on.
+    """
+    git = functools.partial(_git, root)
+    fixed.add(item.task_id)
+    entries = {entry["id"]: entry for entry in backlog.load_index(root / "backlog")}
+    fix = entries.get(item.fix_id)
+    if fix and fix["status"] == "todo":
+        if halted():
+            return Outcome.SET_ASIDE
+        outcome = _start(backlog.load_task(root / "backlog" / fix["file"]), workers, root, totals, fixed)
+        if outcome is not Outcome.DONE:
+            return outcome
+        if halted():
+            return Outcome.SET_ASIDE
+    task = _load_with_status(item.task_id, "blocked", "is not blocked", root)
+    try:
+        tree = blocker.merge(item, git)
+    except OrchestratorError as error:
+        print(f"{task.id}: cannot put its changes back on the last commit: {error}")
+        print(f"To do it by hand: git cherry-pick --no-commit {item.reference}, solve the conflicts, git reset")
+        return Outcome.STOPPED
+    blocker.put_back(item, tree, _failure_name(task.id), root, git)
+    print(f"{task.id}: its changes are back in the working tree", flush=True)
+    return _continue(task, workers, root, totals, fixed)
+
+
+def _print_set_aside(root: Path) -> None:
+    """Say where the changes of each task set aside are and how to finish it."""
+    items = blocker.set_aside(functools.partial(_git, root))
+    # An index that cannot be read is already the error of the run; it is not read again without a need.
+    statuses = {entry["id"]: entry["status"] for entry in backlog.load_index(root / "backlog")} if items else {}
+    command = "python3 orchestrator/run.py --resume"
+    for item in items:
+        if statuses.get(item.task_id) != "blocked":
+            print(f"{item.task_id}: old changes are in {item.reference}; to delete: git update-ref -d {item.reference}")
+            continue
+        print(f"{item.task_id}: its changes and its failure file are set aside in {item.reference}")
+        match statuses.get(item.fix_id):
+            case "todo":
+                print(f"To finish {item.fix_id} and {item.task_id}, run: {command} {item.task_id}")
+            case "blocked":
+                print(f"{item.fix_id}, the fix of its blocker, is blocked with its changes in the working tree")
+                print(f"To finish both, solve it and run: {command} {item.fix_id}, then {command} {item.task_id}")
+            case _:
+                print(f"To finish it, run: {command} {item.task_id}")
 
 
 def _print_totals(totals: Totals, root: Path) -> None:
@@ -725,44 +927,65 @@ def _load_with_status(task_id: str, status: str, problem: str, root: Path) -> Ta
     return backlog.load_task(directory / entry["file"])
 
 
-def resume(
-    task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, check_rules: RulesCheck, root: Path, stop: Stop
-) -> int:
-    """Check, review and commit the changes a blocked task left in the working tree, after the owner fixed the cause.
+def _require_clean(root: Path) -> None:
+    if changes := changed_files(root):
+        raise OrchestratorError("the working tree is not clean:\n" + _limit(changes))
 
-    The implementer runs only when the gate or the reviewer still finds a problem.
+
+def _halted(totals: Totals, stop: Stop, max_tasks: int | None, max_cost: float | None) -> str:
+    """Return why no other task may start, or an empty string when one may."""
+    if stop.after_task or stop.now:
+        return "the owner asked for it"
+    if max_tasks is not None and totals.tasks >= max_tasks:
+        return f"{totals.tasks} tasks committed, the limit is {max_tasks}"
+    if max_cost is not None and totals.cost >= max_cost:
+        return f"{totals.cost:.4f} USD estimated, the limit is {max_cost:g}"
+    return ""
+
+
+def resume(
+    task_id: str,
+    agent: Agent,
+    reviewer: Agent,
+    run_gate: Gate,
+    check_rules: RulesCheck,
+    root: Path,
+    max_tasks: int | None,
+    max_cost: float | None,
+    stop: Stop,
+) -> int:
+    """Check, review and commit the changes of a blocked task, after the owner or a fix task removed the cause.
+
+    The changes are in the working tree, or set aside until the fix of the blocker is done; that fix then runs first.
     """
     if problems := backlog.validate(root / "backlog"):
         raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
     task = _load_with_status(task_id, "blocked", "is not blocked", root)
-    # Checked here, because the implementer must not undo changes of the owner.
-    index = (root / INDEX).read_bytes()
-    if violations := _path_violations(task, root, index, _read(root / INBOX), _read(root / METRICS)):
-        raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
-    failure_file = root / _failure_name(task_id)
-    content = _read(failure_file)
-    report, findings = _read_failure(content or b"")
-    failure_file.unlink(missing_ok=True)
+    item = _set_aside_of(task_id, root)
+    if item and (root / _failure_name(task_id)).is_file():
+        # The run ended before it cleaned the working tree, or the owner put the changes back.
+        blocker.drop(item, functools.partial(_git, root))
+        print(f"{task_id}: using the changes in the working tree; the copy set aside was {item.commit}")
+        item = None
+    workers = (agent, reviewer, run_gate, check_rules)
     totals = Totals()
+    fixed: set[str] = set()
+    halted = functools.partial(_halted, totals, stop, max_tasks, max_cost)
     try:
-        succeeded = _run_task(task, agent, reviewer, run_gate, check_rules, root, totals, report, findings)
-    except BaseException as error:
-        _restore(failure_file, content)
-        backlog.set_status(task_id, "blocked", root / "backlog")
-        if isinstance(error, StopNow):
-            print(f"{task_id}: stopped, the changes are kept and the task is still blocked")
-            _print_totals(totals, root)
-            return STOP_EXIT_CODE
-        if not isinstance(error, UsageLimitReached):
-            raise
-        print(f"{task_id}: plan usage limit reached, the changes are kept and the task is still blocked")
-        print(error)
+        if item is None:
+            outcome = _continue(task, workers, root, totals, fixed)
+            if outcome is Outcome.SET_ASIDE:
+                item = _set_aside_of(task_id, root)
+        if item:
+            _require_clean(root)
+            outcome = _finish_set_aside(item, workers, root, totals, fixed, halted)
+    except (StopNow, UsageLimitReached) as error:
         _print_totals(totals, root)
-        return LIMIT_EXIT_CODE
+        return STOP_EXIT_CODE if isinstance(error, StopNow) else LIMIT_EXIT_CODE
     _print_totals(totals, root)
     if stop.now:
         return STOP_EXIT_CODE
-    return 0 if succeeded else 1
+    return 0 if outcome is Outcome.DONE else 1
 
 
 def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], bool]) -> int:
@@ -812,47 +1035,49 @@ def run(
     """Run ready tasks in order; stop at the first one that needs the owner and keep its changes.
 
     Also stops after `max_tasks` committed tasks, and starts no task once the estimated spend reached `max_cost`
-    or the owner asked to stop.
+    or the owner asked to stop. With `once`, the fix of a blocker belongs to the task that it unblocks.
     Exit code 2: the usage limit of the plan was hit; the attempt is undone and the task is `todo` again.
     Exit code 130: the owner stopped at once; an unfinished attempt is undone in the same way.
     """
     succeeded = True
+    workers = (agent, reviewer, run_gate, check_rules)
     totals = Totals()
+    fixed: set[str] = set()
+    halted = functools.partial(_halted, totals, stop, max_tasks, max_cost)
     while succeeded:
-        if stop.after_task or stop.now:
-            print("Stopping: the owner asked for it")
-            break
-        if not dry_run and max_tasks is not None and totals.tasks >= max_tasks:
-            print(f"Stopping: {totals.tasks} tasks committed, the limit is {max_tasks}")
-            break
-        if not dry_run and max_cost is not None and totals.cost >= max_cost:
-            print(f"Stopping: {totals.cost:.4f} USD estimated, the limit is {max_cost:g}")
+        if not dry_run and (reason := halted()):
+            print(f"Stopping: {reason}")
             break
         # Checked before every task, because a task may change the backlog.
         if problems := backlog.validate(root / "backlog"):
             raise OrchestratorError("the backlog is invalid:\n" + "\n".join(problems))
         # A dry run changes nothing, so it also works with uncommitted changes.
-        if not dry_run and (changes := changed_files(root)):
-            raise OrchestratorError("the working tree is not clean:\n" + _limit(changes))
+        if not dry_run:
+            _require_clean(root)
 
-        task = backlog.next_task(root / "backlog")
-        if task is None:
+        # A task that an earlier run set aside is finished before another one starts.
+        item = _next_set_aside(root)
+        task = None if item else backlog.next_task(root / "backlog")
+        if item is None and task is None:
             print("No task is ready")
             break
+        if dry_run and item:
+            print(f"Next task: {item.fix_id} unless it is done, then {item.task_id} with its changes set aside")
+            return 0
         if dry_run:
             print(f"Next task: {task.id} {task.title} ({task.model})\n\n{_implementer_prompt(task)}", end="")
             return 0
         try:
-            succeeded = _run_task(task, agent, reviewer, run_gate, check_rules, root, totals)
-        except UsageLimitReached as limit:
-            print(f"{task.id}: plan usage limit reached, the attempt was undone and the task is todo again")
-            print(limit)
+            if task:
+                outcome = _start(task, workers, root, totals, fixed)
+                if outcome is Outcome.SET_ASIDE:
+                    item = _set_aside_of(task.id, root)
+            if item:
+                outcome = _finish_set_aside(item, workers, root, totals, fixed, halted)
+        except (StopNow, UsageLimitReached) as error:
             _print_totals(totals, root)
-            return LIMIT_EXIT_CODE
-        except StopNow:
-            print(f"{task.id}: stopped, the attempt was undone and the task is todo again")
-            _print_totals(totals, root)
-            return STOP_EXIT_CODE
+            return STOP_EXIT_CODE if isinstance(error, StopNow) else LIMIT_EXIT_CODE
+        succeeded = outcome is not Outcome.STOPPED
         if once:
             break
     _print_summary(root)
@@ -988,9 +1213,13 @@ def main(
                 agent, reviewer, run_gate, confirm = map(stop.interruptible, (agent, reviewer, run_gate, confirm))
                 if options.approve:
                     return approve(options.approve, run_gate, root, confirm)
-                if options.resume:
-                    return resume(options.resume, agent, reviewer, run_gate, check_rules, root, stop)
-                return run(agent, reviewer, run_gate, check_rules, root, False, options.once, *limits, stop)
+                try:
+                    if options.resume:
+                        return resume(options.resume, agent, reviewer, run_gate, check_rules, root, *limits, stop)
+                    return run(agent, reviewer, run_gate, check_rules, root, False, options.once, *limits, stop)
+                finally:
+                    # However the run ended: the owner must know where the changes are.
+                    _print_set_aside(root)
             finally:
                 release()
     except StopNow:

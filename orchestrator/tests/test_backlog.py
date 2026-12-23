@@ -101,6 +101,35 @@ class NextTaskTests(BacklogTests):
         self.assertIsNone(backlog.next_task(self.root))
 
 
+class AddTaskTests(BacklogTests):
+    def test_next_change_id_follows_entries_and_files(self):
+        self.assertEqual(self.next_id(), "C-001")
+        self.add("C-007")
+        self.add("E01-T099")
+        self.assertEqual(self.next_id(), "C-008")
+        (self.root / "changes").mkdir()
+        (self.root / "changes/C-120-not-registered.md").touch()
+        self.assertEqual(self.next_id(), "C-121")
+
+    def next_id(self):
+        self.write_index()
+        return backlog.next_change_id(self.root)
+
+    def test_adds_entry_at_the_end(self):
+        self.add("T1", "done")
+        backlog.add_task("C-001", "changes/C-001-a.md", self.root)
+        added = {"id": "C-001", "file": "changes/C-001-a.md", "status": "todo", "depends_on": []}
+        self.assertEqual(backlog.load_index(self.root), [*self.entries, added])
+
+    def test_fixes_is_one_task_id(self):
+        self.add("T1")
+        self.assertIsNone(backlog.load_task(self.root / "T1.md").fixes)
+        self.replace_in_file("T1", "epic: changes\n", "epic: changes\nfixes: T0\n")
+        self.assertEqual(backlog.load_task(self.root / "T1.md").fixes, "T0")
+        self.replace_in_file("T1", "fixes: T0", "fixes: [T0]")
+        self.assert_problems("T1: field 'fixes' must be one task id")
+
+
 class SetStatusTests(BacklogTests):
     def test_accepts_each_status_and_keeps_one_task_per_line(self):
         self.add("T1")

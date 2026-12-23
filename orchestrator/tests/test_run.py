@@ -103,7 +103,9 @@ while scratch.exists() and not (scratch / "go").exists():
 """
 
 
-class RunTests(unittest.TestCase):
+class RunTestCase(unittest.TestCase):
+    """A temporary git repository with two tasks; it has no tests, so other test modules can import it."""
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -181,6 +183,8 @@ class RunTests(unittest.TestCase):
     def report(self):
         return (self.root / "backlog/X-1.failure.md").read_text(encoding="utf-8")
 
+
+class RunTests(RunTestCase):
     def assert_blocked(self, step, attempts):
         self.assertEqual(self.statuses(), ["blocked", "todo"])
         self.assertEqual(len(self.prompts), attempts)

@@ -37,6 +37,7 @@ commit: feat(tenants)    # type(scope) used by the orchestrator for the commit m
 depends_on: [E03-T005]
 # effort: high           optional: low, medium, high, xhigh; overrides the implementer default
 # rules: true            optional: a rules task, see below
+# fixes: E04-T001        only written by the orchestrator, see "Blocker fix"
 ---
 ## Goal
 One paragraph: what and why.
@@ -105,7 +106,7 @@ loop: pick first `todo` task whose depends_on are all `done`
      1 to 3 failed tests run once more; if they pass, the gate continues and each one goes to the inbox as flaky
   rules task: rules check, the tests and fixtures of HEAD against the new rules
      fail → feed back only the relevant error lines (trimmed) and the end of the previous answer, retry ≤ 2
-     gate failed and the answer has a blocker outside Allowed paths → stop retrying, same as below
+     gate failed and the answer has a blocker outside Allowed paths → stop retrying; blocker fix, else same as below
      retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
   reviewer: new process, diff vs acceptance criteria + allowed paths + ADRs → approve / reject with reasons (counts as a retry)
@@ -126,8 +127,25 @@ The owner only intervenes on `blocked` and `approval`, and can stop a run at any
 
 - A retry gets the failure and the previous answer: its last 40 lines, without the `followups` block.
 - A `blocker` ends the retries only when the gate failed and its `path` is outside `Allowed paths`; it never makes a gate pass. With an empty or allowed `path`, or at `allowed paths`, `inbox`, `rules check` or `review`, the task is retried. The blocker in the answer of a resumed task does not count: the owner may have fixed it.
-- `blocked`: the failure file has the last error, the blocker if it ended the retries, the last answer of the implementer and the findings of all attempts. The changes stay in the working tree. When the cause was outside the task, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
+- `blocked`: the failure file has the last error, the blocker if it ended the retries, the last answer of the implementer and the findings of all attempts. The changes stay in the working tree. When the cause was outside the task and no [blocker fix](#blocker-fix) ran, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
+
+### Blocker fix
+A task that ends with a `blocker` in one file outside its paths does not wait for the owner (`orchestrator/blocker.py`):
+```
+set aside: changes + failure file of the task → commit in refs/orchestrator/<id>; the task is `blocked`
+register:  next free C-<nnn> task, committed on its own (`chore(backlog)`); the working tree is clean again
+fix:       the new task runs like any other: implementer, gate, review, commit
+put back:  the changes return to the working tree, the reference is deleted
+continue:  like --resume, so the implementer runs only when the gate or the reviewer finds a problem
+```
+- The fix task has `fixes: <id>` in the front matter, model `sonnet` and one allowed path: the file of the blocker. A file in `tests/Platform.Architecture.Tests/` gives a [rules task](#rules-task) for that folder. The text of the blocker and the gate output are quoted as data; lines that look like a secret are left out.
+- The owner fixes it, as for any `blocked` task, when the file is in `.claude/`, `orchestrator/`, `.github/`, `deploy/`, `docs/adr/` or `backlog/`, is a `CLAUDE.md` or a hidden file, or is not a regular file of the last commit; when it decides how the gate builds, analyzes or tests, in any folder (`BannedSymbols*.txt`, `global.json`, `*.props`, `*.targets`, `*.rsp`, `*.globalconfig`, `*.ruleset`, `*.runsettings`, `*.slnx`), because the fix could weaken the gate that then passes it; when the blockers name several files; when the task may change the index, the inbox or the metrics; when the task is itself a fix, or already had one in this run.
+- The fix counts for `--max-tasks`, `--max-cost`, metrics and inbox like any other task. With `--once` it belongs to the task it unblocks. The first task gets no `blocked` metrics line while it is set aside.
+- Plan limit or stop during the fix: only the fix is undone. The next `run.py` finishes both tasks before it starts another one; `--resume <id>` of the first task does the same.
+- The fix fails: it is `blocked` with its changes in the working tree, and those of the first task stay in the reference. Solve it, `--resume` the fix, then the first task (or `run.py`).
+- The changes do not merge with the last commit: nothing is touched and the output has the `git cherry-pick --no-commit` command to put them back by hand, then `--resume <id>`.
+- Every run ends with where the changes set aside are and the command that finishes them. `git show refs/orchestrator/<id>` shows them.
 
 ## Models, effort and limits
 Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constants: `orchestrator/agents.py`.
@@ -172,20 +190,18 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
 | Notifications | the owner reads the output of `run.py` | Not handled |
 | Known blocker reported by an earlier task | the finding waits in the inbox for the triage at the end of the epic, so a later task hits it again (E04-T003 reported what blocked E04-T007) | After E04 |
-| Failure with a cause outside `Allowed paths` | a `blocker` of the implementer with a `path` outside them ends the retries of a failed gate; the failure file has the fix | Done |
+| Failure with a cause outside `Allowed paths` | a `blocker` of the implementer with a `path` outside them ends the retries of a failed gate; a [blocker fix](#blocker-fix) runs, or the failure file has the fix for the owner | Done |
 | Context of a retry | the failure and the last 40 lines of the previous answer | Done |
 | Findings of a blocked task | the failure file keeps those of all attempts and roles; `--resume` stores each once | Done |
 | Stopping a run | Ctrl+C or `run.py --stop`: after the current task; a second Ctrl+C or `--stop --now`: at once, the attempt is undone. Closing the terminal (SIGHUP) works like `--stop --now`; under `nohup` the run goes on. Output whose reader is gone (closed terminal, `\| tee` ended by Ctrl+C) is dropped: the run does not fail on it | Done |
 | CPU of a run | agents, their commands and the gate get half of the threads (`--cpus N` changes it): `run.py` starts again in a systemd user scope with `CPUQuota` in `background.slice`, else `nice` and CPU affinity; the first output line says which. Full rebuild and gate on 12 threads: 98 s without a limit (20 s of them at 95 % CPU or more), 102 s with 6 threads (none), 129 s with 4, 115 s with affinity. Containers are not included (about 0.4 threads on average). A run, `--resume` and `--approve` first shut down the .NET build servers, so that none started outside the limit is reused; a build started by hand during a run can still leave a compiler server outside the limit | Done |
 | Scheduled retry after the plan limit | the owner starts `run.py` again after the reset time | After E04 |
 | Change of the architecture tests | a [rules task](#rules-task), checked against the tests and fixtures of the last commit | Done |
-| Task blocked by a bug in a rule | the implementer reports a `blocker` with the fix and the owner adds the rules task. Design: see "Automatic rules task" below | After E04 |
+| Task blocked by a bug in a rule | the implementer reports a `blocker` with the fix, and the [blocker fix](#blocker-fix) is a rules task | Done |
 | Reuse in another project | paths, stack and commands of this project are in the Python code (`RULES_FOLDER`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |
 | `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill, so it is asked for in interactive sessions only | Done |
 
 ### Designs for after E04
-**Automatic rules task.** When a task fails because of a bug in a rule, the implementer reports a `blocker` with the fix. The orchestrator sets the changes of the task aside, runs a rules task (own agent, review and commit) and then resumes the first task.
-
 **Reusable flow.** Separate the engine from the project:
 - One configuration file with rule paths, gate steps, allowed commands and size limits; the Python code names no path or tool of this project.
 - The configuration also maps a kind of change to the paths it needs (endpoint: host tests), and the validator checks it. Today only the `new-task` skill says so.

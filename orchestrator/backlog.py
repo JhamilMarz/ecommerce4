@@ -44,6 +44,7 @@ class Task:
     triage: bool = False  # The task that empties the inbox of an epic.
     effort: str | None = None  # Overrides the default effort of the implementer.
     rules: bool = False  # Changes the architecture tests and nothing else.
+    fixes: str | None = None  # The blocked task whose blocker this task fixes; the orchestrator writes it.
 
 
 def _parse_front_matter(lines: list[str]) -> Fields:
@@ -106,6 +107,8 @@ def _task_problems(fields: Fields, sections: dict[str, str]) -> list[str]:
         for name in ("triage", "rules")
         if name in fields and fields[name] not in ("true", "false")
     ]
+    if "fixes" in fields and (not fields["fixes"] or not isinstance(fields["fixes"], str)):
+        problems.append("field 'fixes' must be one task id")
     if "effort" in fields and fields["effort"] not in EFFORTS:
         problems.append(f"field 'effort' must be one of {', '.join(EFFORTS)}")
     problems += [f"missing section '{name}'" for name in REQUIRED_SECTIONS if not sections.get(name)]
@@ -141,6 +144,7 @@ def load_task(path: Path) -> Task:
         triage=fields.get("triage") == "true",
         effort=fields.get("effort"),
         rules=fields.get("rules") == "true",
+        fixes=fields.get("fixes"),
     )
 
 
@@ -190,8 +194,22 @@ def next_task(backlog: Path = BACKLOG) -> Task | None:
     return None
 
 
+def next_change_id(backlog: Path = BACKLOG) -> str:
+    """Return the `C-<nnn>` after the last one used by an entry or a task file."""
+    names = [entry["id"] for entry in load_index(backlog)]
+    names += [path.name for path in (backlog / CHANGES_EPIC).glob("C-*")]
+    numbers = [int(match[1]) for name in names if (match := re.match(r"C-(\d+)", name, re.ASCII))]
+    return f"C-{max(numbers, default=0) + 1:03}"
+
+
+def add_task(task_id: str, file: str, backlog: Path = BACKLOG) -> None:
+    """Register a `todo` task without dependencies at the end of the index."""
+    entry = {"id": task_id, "file": file, "status": "todo", "depends_on": []}
+    _write_index([*load_index(backlog), entry], backlog)
+
+
 def set_status(task_id: str, status: str, backlog: Path = BACKLOG) -> None:
-    """Change the status of one task and replace the index atomically."""
+    """Change the status of one task."""
     if status not in STATUSES:
         raise BacklogError(f"unknown status '{status}'")
     entries = load_index(backlog)
@@ -199,7 +217,11 @@ def set_status(task_id: str, status: str, backlog: Path = BACKLOG) -> None:
     if entry is None:
         raise BacklogError(f"unknown task '{task_id}'")
     entry["status"] = status
+    _write_index(entries, backlog)
 
+
+def _write_index(entries: list[dict], backlog: Path) -> None:
+    """Replace the index atomically."""
     lines = ",\n".join(f"    {json.dumps(item, ensure_ascii=False)}" for item in entries)
     # Same directory as the index: os.replace is atomic only within one file system.
     temporary = backlog / f"{INDEX_NAME}.tmp"
