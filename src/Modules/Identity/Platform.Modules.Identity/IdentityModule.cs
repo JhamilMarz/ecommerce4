@@ -9,6 +9,7 @@ using Platform.Modules.Identity.Features.EnableUser;
 using Platform.Modules.Identity.Features.GetUser;
 using Platform.Modules.Identity.Features.InviteUser;
 using Platform.Modules.Identity.Features.ListUsers;
+using Platform.Modules.Identity.Features.ResendInvitation;
 using Platform.Modules.Identity.Features.UpdateUser;
 using Platform.Modules.Identity.Users;
 using Platform.Web.Modules;
@@ -43,6 +44,7 @@ public sealed class IdentityModule : IModule
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         endpoints.MapInviteUser();
+        endpoints.MapResendInvitation();
         endpoints.MapGetUser();
         endpoints.MapListUsers();
         endpoints.MapDisableUser();

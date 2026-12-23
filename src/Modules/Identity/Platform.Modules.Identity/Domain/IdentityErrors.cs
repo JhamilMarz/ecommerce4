@@ -14,4 +14,10 @@ internal static class IdentityErrors
 
     public static readonly Error CannotEnableSelf =
         Error.BusinessRule("IDENTITY.CANNOT_ENABLE_SELF", "You cannot enable yourself");
+
+    public static readonly Error InvitationAccepted =
+        Error.BusinessRule("IDENTITY.INVITATION_ACCEPTED", "The user already accepted the invitation");
+
+    public static readonly Error UserDisabled =
+        Error.BusinessRule("IDENTITY.USER_DISABLED", "The user is disabled");
 }

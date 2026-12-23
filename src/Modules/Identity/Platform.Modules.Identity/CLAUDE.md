@@ -7,8 +7,8 @@ Users of the tenants. Rules: [docs/architecture.md](../../../../docs/architectur
 - Every call takes the tenant id from `ICurrentUser`, never from the request. Every operation on one user first reads it with `FindAsync`; null = not found.
 - Not tenants (Tenants), roles or permissions of users (Access).
 - Contracts and events published or consumed: none yet.
-- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409), `IDENTITY.USER_NOT_FOUND` (404), `IDENTITY.CANNOT_DISABLE_SELF` (422), `IDENTITY.CANNOT_ENABLE_SELF` (422: the token of a disabled user must not undo the disable).
-- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`), `identity.users.read` (`GET /api/identity/users`, `GET /api/identity/users/{id}`), `identity.users.update` (`PUT /api/identity/users/{id}`, `POST /api/identity/users/{id}/disable` and `/enable`).
+- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409), `IDENTITY.USER_NOT_FOUND` (404), `IDENTITY.CANNOT_DISABLE_SELF` (422), `IDENTITY.CANNOT_ENABLE_SELF` (422: the token of a disabled user must not undo the disable), `IDENTITY.INVITATION_ACCEPTED` (422), `IDENTITY.USER_DISABLED` (422).
+- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`, `POST /api/identity/users/{id}/invitation`), `identity.users.read` (`GET /api/identity/users`, `GET /api/identity/users/{id}`), `identity.users.update` (`PUT /api/identity/users/{id}`, `POST /api/identity/users/{id}/disable` and `/enable`).
 
 ## Keycloak
 Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) and `Platform:Identity` (`PlatformIdentityOptions`: client, redirect URI and lifetime of the invitation).

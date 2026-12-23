@@ -2,7 +2,7 @@ using Platform.Modules.Identity.Users;
 
 namespace Platform.Modules.Identity.Tests.Features;
 
-/// <summary><see cref="ITenantUsers"/> without invitations: records the calls and answers what the test sets.</summary>
+/// <summary><see cref="ITenantUsers"/> without new users: records the calls and answers what the test sets.</summary>
 internal sealed class StubTenantDirectory : ITenantUsers
 {
     public TenantUser? User { get; set; }
@@ -71,6 +71,15 @@ internal sealed class StubTenantDirectory : ITenantUsers
     public Task<Guid?> AddAsync(Guid tenantId, NewTenantUser user, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task SendInvitationAsync(Guid userId, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    /// <summary>Users an invitation was sent to, in order.</summary>
+    public List<Guid> Invited { get; } = [];
+
+    /// <summary>While set, sending an invitation fails.</summary>
+    public Exception? EmailFailure { get; set; }
+
+    public Task SendInvitationAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        Invited.Add(userId);
+        return EmailFailure is null ? Task.CompletedTask : Task.FromException(EmailFailure);
+    }
 }
