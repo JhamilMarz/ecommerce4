@@ -4,4 +4,5 @@ namespace Platform.Modules.Identity.Domain;
 internal static class IdentityPermissions
 {
     public const string UsersInvite = "identity.users.invite";
+    public const string UsersRead = "identity.users.read";
 }

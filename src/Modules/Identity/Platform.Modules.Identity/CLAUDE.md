@@ -7,8 +7,8 @@ Users of the tenants. Rules: [docs/architecture.md](../../../../docs/architectur
 - Every call takes the tenant id from `ICurrentUser`, never from the request. Every operation on one user first reads it with `FindAsync`; null = not found.
 - Not tenants (Tenants), roles or permissions of users (Access).
 - Contracts and events published or consumed: none yet.
-- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409).
-- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`).
+- Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409), `IDENTITY.USER_NOT_FOUND` (404).
+- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`), `identity.users.read` (`GET /api/identity/users`, `GET /api/identity/users/{id}`).
 
 ## Keycloak
 Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) and `Platform:Identity` (`PlatformIdentityOptions`: client, redirect URI and lifetime of the invitation).

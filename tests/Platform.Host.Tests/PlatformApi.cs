@@ -27,6 +27,9 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
     /// <summary>Role with <c>identity.users.invite</c> in every tenant.</summary>
     public static readonly Guid UserInviterRole = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
+    /// <summary>Role with <c>identity.users.read</c> in every tenant.</summary>
+    public static readonly Guid UserReaderRole = Guid.Parse("44444444-4444-4444-4444-444444444444");
+
     private readonly HostFactory _factory = new();
     private WebApplicationFactory<Program>? _host;
     private NpgsqlDataSource? _database;
@@ -128,6 +131,7 @@ public sealed class PlatformApi(PostgresFixture postgres) : IAsyncLifetime
                     [SettingsReaderRole] = new HashSet<string> { "tenants.settings.read" },
                     [SettingsEditorRole] = new HashSet<string> { "tenants.settings.update" },
                     [UserInviterRole] = new HashSet<string> { "identity.users.invite" },
+                    [UserReaderRole] = new HashSet<string> { "identity.users.read" },
                 });
     }
 }

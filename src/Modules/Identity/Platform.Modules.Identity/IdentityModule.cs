@@ -4,7 +4,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Platform.Keycloak;
+using Platform.Modules.Identity.Features.GetUser;
 using Platform.Modules.Identity.Features.InviteUser;
+using Platform.Modules.Identity.Features.ListUsers;
 using Platform.Modules.Identity.Users;
 using Platform.Web.Modules;
 
@@ -30,11 +32,14 @@ public sealed class IdentityModule : IModule
 
         // One line per validator; without it the pipeline skips the validation. Mediator registers the handlers.
         services.AddScoped<IValidator<InviteUserCommand>, InviteUserValidator>();
+        services.AddScoped<IValidator<ListUsersQuery>, ListUsersValidator>();
     }
 
     /// <inheritdoc />
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         endpoints.MapInviteUser();
+        endpoints.MapGetUser();
+        endpoints.MapListUsers();
     }
 }

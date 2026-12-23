@@ -6,4 +6,6 @@ namespace Platform.Modules.Identity.Domain;
 internal static class IdentityErrors
 {
     public static readonly Error EmailTaken = Error.Conflict("IDENTITY.EMAIL_TAKEN", "Email already in use");
+
+    public static readonly Error UserNotFound = Error.NotFound("IDENTITY.USER_NOT_FOUND", "User not found");
 }

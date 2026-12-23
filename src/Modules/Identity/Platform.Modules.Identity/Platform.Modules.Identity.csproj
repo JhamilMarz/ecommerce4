@@ -9,6 +9,8 @@
     <ProjectReference Include="../Platform.Modules.Identity.Contracts/Platform.Modules.Identity.Contracts.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/Platform.Auth/Platform.Auth.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/Platform.Keycloak/Platform.Keycloak.csproj" />
+    <!-- Only for the paging rules: the module has no database (ADR-0015). -->
+    <ProjectReference Include="../../../BuildingBlocks/Platform.Persistence/Platform.Persistence.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/Platform.Web/Platform.Web.csproj" />
   </ItemGroup>
 </Project>

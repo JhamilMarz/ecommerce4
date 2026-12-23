@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
@@ -77,6 +78,10 @@ public sealed partial class FakeKeycloak
             ("PUT", ["users", var user]) => await UpdateUserAsync(request, Guid.Parse(user), cancellationToken),
             ("PUT", ["users", var user, "execute-actions-email"]) => SendEmail(Guid.Parse(user), uri),
             ("GET", ["organizations", "members", var user, "organizations"]) => OrganizationsOf(Guid.Parse(user)),
+            ("GET", ["organizations", var organization, "members"]) => SearchMembers(Guid.Parse(organization), uri),
+            ("GET", ["organizations", var organization, "members", var user]) => Member(
+                Guid.Parse(organization),
+                Guid.Parse(user)),
             ("POST", ["organizations", var organization, "members"]) => Join(
                 Guid.Parse(organization),
                 await request.Content!.ReadFromJsonAsync<Guid>(cancellationToken)),
@@ -151,6 +156,28 @@ public sealed partial class FakeKeycloak
 
         return Json(new JsonArray(
             [.. Users.Values.Where(user => HasEmail(user, email)).Select(user => user.DeepClone())]));
+    }
+
+    private HttpResponseMessage Member(Guid organizationId, Guid userId) =>
+        Members.ContainsKey((organizationId, userId))
+            ? Json(Users[userId].DeepClone())
+            : new HttpResponseMessage(HttpStatusCode.NotFound);
+
+    // Ordered by username; the search is a part of the username, email or names.
+    private HttpResponseMessage SearchMembers(Guid organizationId, Uri uri)
+    {
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        var search = query["search"] ?? string.Empty;
+        var found = Members.Keys
+            .Where(member => member.OrganizationId == organizationId)
+            .Select(member => Users[member.UserId])
+            .Where(user => ((string[])["username", "email", "firstName", "lastName"]).Any(
+                name => user[name]!.GetValue<string>().Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(user => user["username"]!.GetValue<string>(), StringComparer.Ordinal)
+            .Skip(int.Parse(query["first"]!, CultureInfo.InvariantCulture))
+            .Take(int.Parse(query["max"]!, CultureInfo.InvariantCulture));
+
+        return Json(new JsonArray([.. found.Select(user => user.DeepClone())]));
     }
 
     private HttpResponseMessage SendEmail(Guid userId, Uri uri)
