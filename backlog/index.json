@@ -90,7 +90,7 @@
     {"id": "C-039", "file": "changes/C-039-asvs-table-check.md", "status": "done", "depends_on": ["C-038"]},
     {"id": "C-040", "file": "changes/C-040-asvs-v01-v05.md", "status": "done", "depends_on": ["C-039"]},
     {"id": "C-041", "file": "changes/C-041-asvs-v06-v10.md", "status": "done", "depends_on": ["C-040"]},
-    {"id": "C-042", "file": "changes/C-042-asvs-v11-v17.md", "status": "todo", "depends_on": ["C-041"]},
+    {"id": "C-042", "file": "changes/C-042-asvs-v11-v17.md", "status": "done", "depends_on": ["C-041"]},
     {"id": "C-043", "file": "changes/C-043-security-review.md", "status": "todo", "depends_on": ["C-042"]},
     {"id": "E05-T001", "file": "E05-T001-keycloak-user-permissions.md", "status": "todo", "depends_on": ["C-043"]},
     {"id": "E05-T002", "file": "E05-T002-dev-mail.md", "status": "todo", "depends_on": ["E05-T001"]},
