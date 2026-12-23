@@ -186,6 +186,16 @@ class GateTests(unittest.TestCase):
         self.assertEqual(gate.GateResult(False, "context", "CLAUDE.md: 81 lines, maximum 80"), result)
         self.assertEqual([], runner.commands)
 
+    def test_should_fail_before_build_when_requirement_table_is_wrong(self):
+        chapter = self.root / "docs/security/asvs/V01.md"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_text("| V1.1.1 | 1 | text | done | |\n", encoding="utf-8")
+        runner = FakeRunner()
+        result = self.run_gate(runner)
+        message = "docs/security/asvs/V01.md: V1.1.1: unknown state 'done'"
+        self.assertEqual(gate.GateResult(False, "context", message), result)
+        self.assertEqual([], runner.commands)
+
     def test_should_return_coverage_report_when_threshold_is_missed(self):
         runner = FakeRunner(hits=0)
         result = self.run_gate(runner)

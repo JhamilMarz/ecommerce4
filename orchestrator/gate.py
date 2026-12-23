@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+import asvs
 import checks
 import coverage_check
 import cpu_limit
@@ -226,8 +227,8 @@ def _check_coverage(_: Runner, root: Path) -> tuple[bool, list[str]]:
 
 
 def _check_context(_: Runner, root: Path) -> tuple[bool, list[str]]:
-    # Sizes and secrets are one step: both are cheap file checks that fail before the build starts.
-    for check in (checks.check_context, checks.check_secrets):
+    # One step: all are cheap file checks that fail before the build starts.
+    for check in (checks.check_context, checks.check_secrets, asvs.check):
         passed, findings = check(root)
         if not passed:
             return False, findings
