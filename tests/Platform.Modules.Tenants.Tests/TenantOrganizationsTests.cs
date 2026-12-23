@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Platform.Modules.Tenants.Organizations;
 
 namespace Platform.Modules.Tenants.Tests;
@@ -144,12 +146,13 @@ public sealed class TenantOrganizationsTests
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Platform:Keycloak:BaseUrl"] = "http://keycloak:8080",
+                ["Platform:Keycloak:BaseUrl"] = "https://keycloak:8443",
                 ["Platform:Keycloak:Realm"] = "platform",
                 ["Platform:Keycloak:ClientId"] = "platform-provisioner",
                 ["Platform:Keycloak:ClientSecret"] = "stub",
             })
             .Build());
+        services.AddSingleton<IHostEnvironment>(new HostingEnvironment());
         new TenantsModule().AddServices(services, configuration);
         using var provider = services.BuildServiceProvider();
 
