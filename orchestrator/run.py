@@ -9,6 +9,7 @@ import argparse
 import contextlib
 import dataclasses
 import fcntl
+import functools
 import json
 import os
 import re
@@ -26,9 +27,10 @@ import backlog
 import cpu_limit
 import efficiency
 import gate
+import rules_check
 from agents import AgentResult
-from backlog import Task
-from gate import GateResult
+from backlog import RULES_FOLDER, Task
+from gate import GateResult, Runner
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 MAX_ATTEMPTS = 3  # The first attempt and at most 2 retries.
@@ -49,6 +51,23 @@ REPORT_HEADING = "## Last answer of the implementer"
 # The last section of a failure file, always written: what `--resume` reads is then never part of the answer.
 FINDINGS_HEADING = "## Findings of all attempts"
 GATE_STEP = "gate: "
+RULES_STEP = "rules check"
+
+# Added to the prompts of a task with `rules: true`; the rules of the agents describe every other task.
+RULES_IMPLEMENTER_NOTE = f"""
+# Rules task
+
+This task has `rules: true`. It may change `{RULES_FOLDER}`, which is forbidden for every other task, and nothing else.
+It may not relax a rule or remove a test or fixture that proves one. After the gate, the tests and fixtures of the
+last commit run against your rules, and each one must still pass.
+"""
+RULES_REVIEWER_NOTE = f"""
+# Rules task
+
+This task has `rules: true`: it may change `{RULES_FOLDER}`, but it may not relax a rule. The tests and fixtures of the
+last commit pass with the new rules. Reject the change when a rule accepts something that it rejected before, when it
+selects less code, or when a test or fixture that proves a rule is removed or weakened.
+"""
 
 LIMIT_EXIT_CODE = 2
 STOP_EXIT_CODE = 130  # An immediate stop; the same code a shell reports for Ctrl+C.
@@ -59,6 +78,7 @@ LOCK_NAME = "orchestrator.lock"
 
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
+RulesCheck = Callable[[], tuple[bool, list[str]]]
 
 
 class OrchestratorError(Exception):
@@ -275,10 +295,10 @@ def _path_violations(
         for path in changed_files(root)
         if path not in expected
         and path != _failure_name(task.id)
-        and not backlog.is_allowed(targets.get(path, path), task.allowed_paths)
+        and not backlog.is_allowed(targets.get(path, path), task.allowed_paths, task.rules)
     ]
     for name, content in expected.items():
-        if _read(root / name) != content and not backlog.is_allowed(name, task.allowed_paths):
+        if _read(root / name) != content and not backlog.is_allowed(name, task.allowed_paths, task.rules):
             _restore(root / name, content)
             violations.append(f"{name} (already restored)")
     return violations
@@ -378,6 +398,16 @@ def _limit(lines: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _implementer_prompt(task: Task, feedback: str | None = None, previous_answer: str = "") -> str:
+    prompt = agents.build_prompt(task, feedback, previous_answer)
+    return prompt + RULES_IMPLEMENTER_NOTE if task.rules else prompt
+
+
+def _review_prompt(task: Task, diff: str) -> str:
+    prompt = agents.build_review_prompt(task, diff)
+    return prompt + RULES_REVIEWER_NOTE if task.rules else prompt
+
+
 def _implement(
     task: Task,
     implementer: Callable[[str], AgentResult],
@@ -388,7 +418,7 @@ def _implement(
     attempt: int,
 ) -> tuple[Failure | None, str]:
     """Run the implementer once and return its answer; a failure here needs the owner."""
-    result = implementer(agents.build_prompt(task, feedback, previous_answer))
+    result = implementer(_implementer_prompt(task, feedback, previous_answer))
     if not result.completed:
         return Failure("agent", result.output, attempt), ""
     print(result.output, flush=True)
@@ -406,12 +436,13 @@ def _collect_flaky(findings: list[dict[str, str]], result: GateResult) -> None:
 def _check(
     task: Task,
     run_gate: Gate,
+    check_rules: RulesCheck,
     baseline: tuple[bytes, bytes | None, bytes | None],
     root: Path,
     attempt: int,
     findings: list[dict[str, str]],
 ) -> Failure | None:
-    """Check the allowed paths, the inbox of a triage task and then the gate."""
+    """Check the allowed paths, the inbox of a triage task, the gate and then the rules of a rules task."""
     if violations := _path_violations(task, root, *baseline):
         output = _limit(["Changed files outside `Allowed paths`:", *violations])
         return Failure("allowed paths", output, attempt)
@@ -420,7 +451,14 @@ def _check(
         return Failure("inbox", _limit([header, *entries]), attempt)
     result = run_gate()
     _collect_flaky(findings, result)
-    return None if result.passed else Failure(f"{GATE_STEP}{result.step}", result.output, attempt)
+    if not result.passed:
+        return Failure(f"{GATE_STEP}{result.step}", result.output, attempt)
+    if task.rules:
+        passed, lines = check_rules()
+        if not passed:
+            return Failure(RULES_STEP, _limit(lines), attempt)
+        print(f"{task.id}: {RULES_STEP}: {_limit(lines)}", flush=True)
+    return None
 
 
 def _blockers(task: Task, answer: str, root: Path) -> str:
@@ -432,7 +470,7 @@ def _blockers(task: Task, answer: str, root: Path) -> str:
     for finding in agents.parse_followups(answer):
         # Agents also write absolute paths and line numbers, which must not put an allowed file outside.
         path = re.sub(r":\d+$", "", finding["path"].strip()).removeprefix(f"{root}/").removeprefix("./")
-        if finding["type"] == "blocker" and path and not backlog.is_allowed(path, task.allowed_paths):
+        if finding["type"] == "blocker" and path and not backlog.is_allowed(path, task.allowed_paths, task.rules):
             lines.append(f"- {finding['path']}: {finding['text']}")
     return "\n".join(lines)
 
@@ -442,12 +480,13 @@ def complete(
     agent: Agent,
     reviewer: Agent,
     run_gate: Gate,
+    check_rules: RulesCheck,
     root: Path,
     findings: list[dict[str, str]],
     records: list[dict],
     resumed: str | None = None,
 ) -> Failure | None:
-    """Repeat implementer, gate and review until all pass; return the last failure when they do not.
+    """Repeat implementer, checks and review until all pass; return the last failure when they do not.
 
     With `resumed`, the last answer of the implementer of a blocked task, the first attempt runs no implementer:
     it checks and reviews the changes that are already in the working tree. `findings` then has those of the
@@ -477,7 +516,7 @@ def complete(
             # A failure file without findings was written before they were kept there.
             if not findings and agents.FOLLOWUPS_BLOCK.search(report):
                 _collect(findings, "implementer", agents.parse_followups(report))
-            failure = _check(task, run_gate, baseline, root, attempt, findings)
+            failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings)
         elif not review_only:
             previous, before = failure, full_diff(root)
             runs += 1
@@ -495,7 +534,7 @@ def complete(
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
             # A gate failure can be flaky, so the gate runs again even without changes.
-            failure = _check(task, run_gate, baseline, root, attempt, findings)
+            failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings)
             _settle(records, failure.step if failure else "passed")
             # Only of an answer of this run: the owner may have fixed what the one of a resumed task reported.
             if failure and failure.step.startswith(GATE_STEP) and (blocker := _blockers(task, report, root)):
@@ -508,7 +547,7 @@ def complete(
         if review_only or failure is None:
             model, effort = agents.REVIEWER_MODEL, agents.REVIEWER_EFFORT
             review_run = _metered(reviewer, "reviewer", task, attempt, model, effort, records, findings)
-            result = review_run(agents.build_review_prompt(task, full_diff(root)))
+            result = review_run(_review_prompt(task, full_diff(root)))
             if not result.completed:
                 _settle(records, "agent")
                 return Failure("reviewer", result.output, attempt, report)
@@ -613,6 +652,7 @@ def _run_task(
     agent: Agent,
     reviewer: Agent,
     run_gate: Gate,
+    check_rules: RulesCheck,
     root: Path,
     totals: Totals,
     resumed: str | None = None,
@@ -626,7 +666,7 @@ def _run_task(
     # Read before the agents run: what they write to this ignored file is not checked, so it is discarded.
     pending = _read(root / PENDING_METRICS)
     try:
-        failure = complete(task, agent, reviewer, run_gate, root, findings, records, resumed)
+        failure = complete(task, agent, reviewer, run_gate, check_rules, root, findings, records, resumed)
     except BaseException as error:
         _settle(records, "interrupted")
         _restore(root / PENDING_METRICS, pending)
@@ -685,7 +725,9 @@ def _load_with_status(task_id: str, status: str, problem: str, root: Path) -> Ta
     return backlog.load_task(directory / entry["file"])
 
 
-def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Path, stop: Stop) -> int:
+def resume(
+    task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, check_rules: RulesCheck, root: Path, stop: Stop
+) -> int:
     """Check, review and commit the changes a blocked task left in the working tree, after the owner fixed the cause.
 
     The implementer runs only when the gate or the reviewer still finds a problem.
@@ -703,7 +745,7 @@ def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
     failure_file.unlink(missing_ok=True)
     totals = Totals()
     try:
-        succeeded = _run_task(task, agent, reviewer, run_gate, root, totals, report, findings)
+        succeeded = _run_task(task, agent, reviewer, run_gate, check_rules, root, totals, report, findings)
     except BaseException as error:
         _restore(failure_file, content)
         backlog.set_status(task_id, "blocked", root / "backlog")
@@ -759,6 +801,7 @@ def run(
     agent: Agent,
     reviewer: Agent,
     run_gate: Gate,
+    check_rules: RulesCheck,
     root: Path,
     dry_run: bool,
     once: bool,
@@ -797,10 +840,10 @@ def run(
             print("No task is ready")
             break
         if dry_run:
-            print(f"Next task: {task.id} {task.title} ({task.model})\n\n{agents.build_prompt(task)}", end="")
+            print(f"Next task: {task.id} {task.title} ({task.model})\n\n{_implementer_prompt(task)}", end="")
             return 0
         try:
-            succeeded = _run_task(task, agent, reviewer, run_gate, root, totals)
+            succeeded = _run_task(task, agent, reviewer, run_gate, check_rules, root, totals)
         except UsageLimitReached as limit:
             print(f"{task.id}: plan usage limit reached, the attempt was undone and the task is todo again")
             print(limit)
@@ -895,10 +938,12 @@ def main(
     release: Callable[[], None] = lambda: None,
     limit_cpu: Callable[[int | None], None] = lambda _: None,
     prepare: Callable[[], None] = lambda: None,
+    run_command: Runner = gate.run_in_own_session,
 ) -> int:
     """`prepare` and `release` run before the first agent or gate and at the end, only in the run that holds the lock.
 
     `release` frees what a run leaves behind.
+    `run_command` runs the commands of the rules check.
     `limit_cpu` receives the value of `--cpus`; it may start the process again, so it is called before anything else.
     """
     parser = argparse.ArgumentParser(description="Run backlog tasks with agents, one at a time.")
@@ -925,12 +970,14 @@ def main(
         parser.error("--cpus must be at least 1")
     stop = Stop()
     limits = (options.max_tasks, options.max_cost)
+    # Only its commands can be interrupted, so that a stop never leaves the temporary worktree behind.
+    check_rules = functools.partial(rules_check.check, root, stop.interruptible(run_command))
     try:
         if options.stop:
             return request_stop(options.now, root)
         # A dry run changes nothing, so it also works while a run is active.
         if options.dry_run:
-            return run(agent, reviewer, run_gate, root, True, options.once, *limits, stop)
+            return run(agent, reviewer, run_gate, check_rules, root, True, options.once, *limits, stop)
         limit_cpu(options.cpus)
         # An approval is one task, so there is nothing to finish first: Ctrl+C stops it at once.
         ctrl_c = stop.at_once if options.approve else stop.interrupt
@@ -942,8 +989,8 @@ def main(
                 if options.approve:
                     return approve(options.approve, run_gate, root, confirm)
                 if options.resume:
-                    return resume(options.resume, agent, reviewer, run_gate, root, stop)
-                return run(agent, reviewer, run_gate, root, False, options.once, *limits, stop)
+                    return resume(options.resume, agent, reviewer, run_gate, check_rules, root, stop)
+                return run(agent, reviewer, run_gate, check_rules, root, False, options.once, *limits, stop)
             finally:
                 release()
     except StopNow:

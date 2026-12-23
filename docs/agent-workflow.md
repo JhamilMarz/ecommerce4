@@ -22,7 +22,7 @@ How the system is built with agents. Decision: [ADR-0012](adr/0012-context-engin
 ### Rules for agents
 1. Read the task, then only the files in its `Context` section. Explore further only if blocked, and say why in the result.
 2. Copy the golden slice named in the module `CLAUDE.md`.
-3. Touch only paths listed in `Allowed paths`. Never modify building blocks from a module task. `tests/Platform.Architecture.Tests/` is never allowed, whatever the task lists: those rules judge the agents, so only the owner changes them (`orchestrator/backlog.py` enforces it).
+3. Touch only paths listed in `Allowed paths`. Never modify building blocks from a module task. `tests/Platform.Architecture.Tests/` is allowed only in a [rules task](#rules-task), whatever another task lists: those rules judge the agents (`orchestrator/backlog.py` enforces it).
 4. Do not write status or history into docs; state lives in `backlog/index.json` and git.
 5. Report every finding (defect, new convention, deferred work, doc drift, process problem) in the `followups` block of the task result; triage turns it into a change task or discards it.
 
@@ -36,6 +36,7 @@ model: sonnet            # opus = decomposition/hard design, sonnet = default, h
 commit: feat(tenants)    # type(scope) used by the orchestrator for the commit message
 depends_on: [E03-T005]
 # effort: high           optional: low, medium, high, xhigh; overrides the implementer default
+# rules: true            optional: a rules task, see below
 ---
 ## Goal
 One paragraph: what and why.
@@ -56,6 +57,13 @@ dotnet test tests/Platform.Modules.Tenants.Tests --filter "FullyQualifiedName~Cr
 Task size: one commit, roughly ≤ 300 changed lines, verifiable by tests. Prefer vertical slices.
 
 Change tasks use the same format with `epic: changes`, live in `backlog/changes/`, are listed in the index as `changes/C-<nnn>-*.md` and run like any other task.
+
+### Rules task
+A task with `rules: true` in the front matter adds or fixes architecture rules. The danger is an agent that relaxes a rule to pass its own code, so the two are separate:
+- It changes only `tests/Platform.Architecture.Tests/`, and no other task changes that folder. The validator and the path check of a running task enforce both.
+- After the gate, the step `rules check` (`orchestrator/rules_check.py`) runs the tests (`*Tests.cs`) and `Fixtures/` of `HEAD` against every other file of the folder as the task leaves it, in a temporary git worktree. Each test that passed with the old rules must run and pass with the new ones, so a violation that was detected before is still detected. A test that does not compile or is left out is a failure, and a failure is a failed attempt.
+- No tests in `HEAD` (new project): there is nothing to compare, the check passes and says so. The first epic creates the folder with a rules task before the first module.
+- The prompts of both agents say that the task may not relax a rule. The reviewer also rejects a removed or weakened test or fixture, which the check cannot see.
 
 ## Inbox and triage
 `backlog/inbox.jsonl` keeps what agents find while they work. When a task passes review, the orchestrator appends one line per finding and commits it with the task. A blocked task adds nothing to the inbox: the findings of all its attempts wait in its failure file, and a successful `--resume` stores each one once.
@@ -95,6 +103,7 @@ loop: pick first `todo` task whose depends_on are all `done`
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
   gate: context (sizes, secrets) → build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
      1 to 3 failed tests run once more; if they pass, the gate continues and each one goes to the inbox as flaky
+  rules task: rules check, the tests and fixtures of HEAD against the new rules
      fail → feed back only the relevant error lines (trimmed) and the end of the previous answer, retry ≤ 2
      gate failed and the answer has a blocker outside Allowed paths → stop retrying, same as below
      retry changed nothing → stop retrying, same as below
@@ -116,7 +125,7 @@ The owner only intervenes on `blocked` and `approval`, and can stop a run at any
 - Git and, under `run.py`, the gate commands run in their own sessions, so Ctrl+C does not reach them; `gate.py` started by hand stops at the first one.
 
 - A retry gets the failure and the previous answer: its last 40 lines, without the `followups` block.
-- A `blocker` ends the retries only when the gate failed and its `path` is outside `Allowed paths`; it never makes a gate pass. With an empty or allowed `path`, or at `allowed paths`, `inbox` or `review`, the task is retried. The blocker in the answer of a resumed task does not count: the owner may have fixed it.
+- A `blocker` ends the retries only when the gate failed and its `path` is outside `Allowed paths`; it never makes a gate pass. With an empty or allowed `path`, or at `allowed paths`, `inbox`, `rules check` or `review`, the task is retried. The blocker in the answer of a resumed task does not count: the owner may have fixed it.
 - `blocked`: the failure file has the last error, the blocker if it ended the retries, the last answer of the implementer and the findings of all attempts. The changes stay in the working tree. When the cause was outside the task, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
 
@@ -169,16 +178,13 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Stopping a run | Ctrl+C or `run.py --stop`: after the current task; a second Ctrl+C or `--stop --now`: at once, the attempt is undone. Closing the terminal (SIGHUP) works like `--stop --now`; under `nohup` the run goes on. Output whose reader is gone (closed terminal, `\| tee` ended by Ctrl+C) is dropped: the run does not fail on it | Done |
 | CPU of a run | agents, their commands and the gate get half of the threads (`--cpus N` changes it): `run.py` starts again in a systemd user scope with `CPUQuota` in `background.slice`, else `nice` and CPU affinity; the first output line says which. Full rebuild and gate on 12 threads: 98 s without a limit (20 s of them at 95 % CPU or more), 102 s with 6 threads (none), 129 s with 4, 115 s with affinity. Containers are not included (about 0.4 threads on average). A run, `--resume` and `--approve` first shut down the .NET build servers, so that none started outside the limit is reused; a build started by hand during a run can still leave a compiler server outside the limit | Done |
 | Scheduled retry after the plan limit | the owner starts `run.py` again after the reset time | After E04 |
-| Change of the architecture tests | no agent can do it, so a new rule or a bug in one needs the owner. Design: see "Rules task" below | After E04 |
-| Reuse in another project | paths, stack and commands of this project are in the Python code (`OWNER_ONLY`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |
+| Change of the architecture tests | a [rules task](#rules-task), checked against the tests and fixtures of the last commit | Done |
+| Task blocked by a bug in a rule | the implementer reports a `blocker` with the fix and the owner adds the rules task. Design: see "Automatic rules task" below | After E04 |
+| Reuse in another project | paths, stack and commands of this project are in the Python code (`RULES_FOLDER`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |
 | `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill, so it is asked for in interactive sessions only | Done |
 
 ### Designs for after E04
-**Rules task.** The danger is an agent that relaxes a rule to pass its own code, so separate the two instead of asking the owner:
-- Front matter `rules: true`. The validator accepts the architecture tests only in such a task, and accepts no path outside them there. Every other task keeps the ban.
-- Check against relaxing, without tokens: the gate also runs the fixtures and tests of the last commit against the new rules. A violation that was detected before must still be detected.
-- When a task fails because of a bug in a rule, the implementer reports a `blocker` with the fix. The orchestrator sets the changes of the task aside, runs a rules task (own agent, review and commit) and then resumes the first task.
-- New project: the folder does not exist yet, so there is nothing to compare. The first epic creates it with a rules task before the first module, and the same checks apply from then on.
+**Automatic rules task.** When a task fails because of a bug in a rule, the implementer reports a `blocker` with the fix. The orchestrator sets the changes of the task aside, runs a rules task (own agent, review and commit) and then resumes the first task.
 
 **Reusable flow.** Separate the engine from the project:
 - One configuration file with rule paths, gate steps, allowed commands and size limits; the Python code names no path or tool of this project.

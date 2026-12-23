@@ -183,14 +183,41 @@ class ValidateTests(BacklogTests):
         self.assert_problems("T1: section 'Allowed paths' has no '- <path>' lines")
 
     def test_unfinished_task_must_not_list_the_architecture_tests(self):
-        path = "tests/Platform.Architecture.Tests/**"
-        problem = f"'Allowed paths' must not list '{path}': only the owner changes tests/Platform.Architecture.Tests/"
+        path = f"{backlog.RULES_FOLDER}**"
+        reason = f"only a task with 'rules: true' changes {backlog.RULES_FOLDER}"
+        problem = f"'Allowed paths' must not list '{path}': {reason}"
         self.add("T1")
         self.add("T2", status="blocked")
         self.add("T3", status="done")
-        for task_id in ("T1", "T2", "T3"):
+        self.add("T4")
+        for task_id in ("T1", "T2", "T3", "T4"):
             self.replace_in_file(task_id, "- src/**", f"- {path}")
-        self.assert_problems(f"T1: {problem}", f"T2: {problem}")
+        self.set_epic("T4", "changes", "rules: false\n")
+        self.assert_problems(f"T1: {problem}", f"T2: {problem}", f"T4: {problem}")
+
+    def add_rules_task(self, *patterns):
+        self.add("T1")
+        self.set_epic("T1", "changes", "rules: true\n")
+        lines = "\n".join(f"- {pattern}" for pattern in patterns)
+        self.replace_in_file("T1", "- a.txt, b.txt (note, with comma)\n- src/**", lines)
+
+    def test_rules_task_lists_the_architecture_tests(self):
+        self.add_rules_task(f"{backlog.RULES_FOLDER}**", f"{backlog.RULES_FOLDER}BoundaryRules.cs")
+        self.add("T2")
+        self.assert_problems()
+        self.assertTrue(backlog.load_task(self.root / "T1.md").rules)
+        self.assertFalse(backlog.load_task(self.root / "T2.md").rules)
+
+    def test_rules_task_must_not_list_other_paths(self):
+        wrong = ("src/**", "tests/**", "**", f"{backlog.RULES_FOLDER}../x", "tests/Platform.Architecture.TestsX/a")
+        self.add_rules_task(f"{backlog.RULES_FOLDER}**", *wrong)
+        reason = f"a task with 'rules: true' changes only {backlog.RULES_FOLDER}"
+        self.assert_problems(*(f"T1: 'Allowed paths' must not list '{path}': {reason}" for path in wrong))
+
+    def test_invalid_rules_value(self):
+        self.add("T1")
+        self.set_epic("T1", "changes", "rules: yes\n")
+        self.assert_problems("T1: field 'rules' must be true or false")
 
     def test_missing_or_malformed_field(self):
         self.add("T1")
@@ -279,10 +306,16 @@ class IsAllowedTests(unittest.TestCase):
         self.check("src/**", ["src/a", "src/a/b.cs"], ["src", "srcs/a", "x/src/a", "src/../secret"])
         self.check("src/**/C.md", ["src/C.md", "src/a/b/C.md"], ["src/xC.md", "C.md"])
 
-    def test_architecture_tests_are_never_allowed(self):
-        path = "tests/Platform.Architecture.Tests/BoundaryRules.cs"
-        for pattern in (path, "tests/Platform.Architecture.Tests/**", "tests/**", "**"):
+    def test_architecture_tests_are_allowed_only_for_a_rules_task(self):
+        path = f"{backlog.RULES_FOLDER}BoundaryRules.cs"
+        for pattern in (path, f"{backlog.RULES_FOLDER}**", "tests/**", "**"):
             self.check(pattern, [], [path])
+            self.assertTrue(backlog.is_allowed(path, [pattern], rules=True))
+
+    def test_rules_task_changes_nothing_else(self):
+        for path in ("src/a", "tests/Other/a", "backlog/index.json", f"{backlog.RULES_FOLDER}../a"):
+            with self.subTest(path):
+                self.assertFalse(backlog.is_allowed(path, ["**"], rules=True))
 
     def test_note_in_parentheses_is_ignored(self):
         self.check("src/** (only fixes, if required)", ["src/a"], ["if required", "only fixes"])

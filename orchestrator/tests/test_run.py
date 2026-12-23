@@ -899,6 +899,103 @@ class RunTests(unittest.TestCase):
         self.run_main([self.blocking("tests/Platform.Architecture.Tests/Rules.cs")], [RED])
         self.assert_blocked("gate: tests", 1)
 
+    def add_rules_task(self, committed=True):
+        """Make X-1 a rules task; the folder is part of the last commit only when `committed`."""
+        text = TASK.format(id="X-1").replace("epic: changes\n", "epic: changes\nrules: true\n")
+        self.write("backlog/X-1.md", text.replace("- src/**", f"- {backlog.RULES_FOLDER}**"))
+        if committed:
+            self.write(f"{backlog.RULES_FOLDER}RulesTests.cs", "old test")
+        self.format_index()
+
+    def rules_edit(self, text="new"):
+        return self.edit(f"{backlog.RULES_FOLDER}Rules.cs", text)
+
+    def dotnet(self, *results):
+        """A command runner with a real git and the given results of `dotnet test`."""
+        results = iter(results)
+
+        def run_command(command, directory):
+            if command[0] == "git":
+                return gate.run_in_own_session(command, directory)
+            result = next(results)
+            return result() if callable(result) else result
+
+        return run_command
+
+    PASSES = (0, "  Passed T.Should_Detect [1 ms]")
+    FAILS = (1, "  Failed T.Should_Detect [1 ms]\n  Error Message:\n   not detected\n")
+
+    def assert_no_worktree(self):
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_should_retry_rules_task_when_old_tests_fail_with_new_rules(self):
+        self.add_rules_task()
+        command = self.dotnet(self.PASSES, self.FAILS, self.PASSES, self.PASSES)
+        actions = [self.rules_edit("relaxed"), self.rules_edit("valid")]
+        code, output = self.run_main(actions, [GREEN] * 2, [APPROVED], run_command=command)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+        self.assertIn("Step: rules check\n", self.prompts[1])
+        self.assertIn("Failed T.Should_Detect [1 ms]\n     not detected", self.prompts[1])
+        self.assertIn("X-1: rules check: 1 tests of the last commit pass", output)
+        self.assertEqual(len(self.review_prompts), 1)
+        self.assertIn("it may not relax a rule", self.review_prompts[0])
+        self.assertIn("+valid", self.review_prompts[0])
+        self.assertIn("It may not relax a rule", self.prompts[0])
+        self.assert_no_worktree()
+
+    def test_should_block_rules_task_when_every_attempt_relaxes_a_rule(self):
+        self.add_rules_task()
+        actions = [self.rules_edit(f"relaxed {number}") for number in range(3)]
+        code, _ = self.run_main(actions, [GREEN] * 3, run_command=self.dotnet(*[self.PASSES, self.FAILS] * 3))
+        self.assertEqual(code, 1)
+        self.assert_blocked("rules check", 3)
+        self.assertEqual(self.review_prompts, [])
+
+    def test_should_say_so_when_rules_task_has_nothing_to_compare(self):
+        self.add_rules_task(committed=False)
+        code, output = self.run_main([self.rules_edit()], [GREEN], [APPROVED], run_command=self.dotnet())
+        self.assertEqual(code, 0)
+        self.assertIn("X-1: rules check: nothing to compare", output)
+
+    def test_should_not_check_rules_when_gate_fails(self):
+        self.add_rules_task()
+        actions = [self.rules_edit(str(number)) for number in range(3)]
+        self.run_main(actions, [RED] * 3, run_command=self.fail)
+        self.assert_blocked("gate: tests", 3)
+
+    def test_should_not_check_rules_when_task_is_not_a_rules_task(self):
+        code, output = self.run_main([self.edit()], [GREEN], [APPROVED], run_command=self.fail)
+        self.assertEqual(code, 0)
+        self.assertNotIn("rules check", output)
+        self.assertNotIn("relax a rule", self.prompts[0] + self.review_prompts[0])
+
+    def test_should_fail_attempt_when_rules_task_changes_another_file(self):
+        self.add_rules_task()
+        self.run_main(self.edits(), run_command=self.fail)
+        self.assert_blocked("allowed paths", 3)
+
+    def test_should_fail_attempt_when_other_task_changes_a_rule(self):
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("- src/**", "- tests/**"))
+        self.commit()
+        self.run_main(self.edits(f"{backlog.RULES_FOLDER}Rules.cs"))
+        self.assert_blocked("allowed paths", 3)
+
+    def test_should_check_rules_when_rules_task_is_resumed(self):
+        self.add_rules_task()
+        self.run_main([lambda: self.rules_edit()() or AgentResult(False, "exit code 1")])
+        command = self.dotnet(self.PASSES, self.PASSES)
+        code, output = self.resume(gates=[GREEN], reviews=[APPROVED], run_command=command)
+        self.assertEqual(code, 0, output)
+        self.assertIn("X-1: rules check: 1 tests", output)
+
+    def test_should_undo_attempt_and_remove_worktree_when_stopped_at_once_during_rules_check(self):
+        self.add_rules_task()
+        command = self.dotnet(self.signalled(signal.SIGTERM, result=self.PASSES))
+        code, output = self.run_main([self.rules_edit()], [GREEN], arguments=[], run_command=command)
+        self.assert_undone(code, output)
+        self.assert_no_worktree()
+
     def assert_retried(self, path):
         self.run_main([self.blocking(path, f"src/{number}.txt") for number in range(3)], [RED] * 3)
         self.assert_blocked("gate: tests", 3)

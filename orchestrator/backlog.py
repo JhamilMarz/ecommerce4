@@ -19,8 +19,8 @@ CHANGES_EPIC = "changes"  # Change tasks are not an epic, so they need no triage
 STATUSES = ("todo", "doing", "approval", "done", "blocked")
 MODELS = ("opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh")  # Lowest first.
-# The architecture rules judge the work of the agents, so no agent may change them: only the owner does.
-OWNER_ONLY = "tests/Platform.Architecture.Tests/"
+# The architecture rules judge the work of the agents, so only a task that changes nothing else may change them.
+RULES_FOLDER = "tests/Platform.Architecture.Tests/"
 REQUIRED_FIELDS = ("id", "title", "epic", "model", "commit", "depends_on")
 REQUIRED_SECTIONS = ("Goal", "Context", "Allowed paths", "Acceptance criteria", "Verification", "Out of scope")
 
@@ -43,6 +43,7 @@ class Task:
     path: Path
     triage: bool = False  # The task that empties the inbox of an epic.
     effort: str | None = None  # Overrides the default effort of the implementer.
+    rules: bool = False  # Changes the architecture tests and nothing else.
 
 
 def _parse_front_matter(lines: list[str]) -> Fields:
@@ -100,8 +101,11 @@ def _task_problems(fields: Fields, sections: dict[str, str]) -> list[str]:
             problems.append(f"field '{name}' must be a {'list' if expected is list else 'scalar'}")
     if fields.get("model") and fields["model"] not in MODELS:
         problems.append(f"unknown model '{fields['model']}'")
-    if "triage" in fields and fields["triage"] not in ("true", "false"):
-        problems.append("field 'triage' must be true or false")
+    problems += [
+        f"field '{name}' must be true or false"
+        for name in ("triage", "rules")
+        if name in fields and fields[name] not in ("true", "false")
+    ]
     if "effort" in fields and fields["effort"] not in EFFORTS:
         problems.append(f"field 'effort' must be one of {', '.join(EFFORTS)}")
     problems += [f"missing section '{name}'" for name in REQUIRED_SECTIONS if not sections.get(name)]
@@ -136,16 +140,20 @@ def load_task(path: Path) -> Task:
         path=path,
         triage=fields.get("triage") == "true",
         effort=fields.get("effort"),
+        rules=fields.get("rules") == "true",
     )
 
 
-def _owner_only_problems(sections: dict[str, str]) -> list[str]:
-    """Report patterns that name the owner-only folder; `is_allowed` denies its files for wider ones too."""
-    return [
-        f"'Allowed paths' must not list '{pattern}': only the owner changes {OWNER_ONLY}"
-        for pattern in _allowed_patterns(sections.get("Allowed paths", ""))
-        if pattern.startswith(OWNER_ONLY.rstrip("/"))
-    ]
+def _rules_folder_problems(fields: Fields, sections: dict[str, str]) -> list[str]:
+    """Report patterns on the wrong side of the rules folder; `is_allowed` denies its files for wider ones too."""
+    patterns = _allowed_patterns(sections.get("Allowed paths", ""))
+    if fields.get("rules") == "true":
+        reason = f"a task with 'rules: true' changes only {RULES_FOLDER}"
+        wrong = [item for item in patterns if not item.startswith(RULES_FOLDER) or ".." in item.split("/")]
+    else:
+        reason = f"only a task with 'rules: true' changes {RULES_FOLDER}"
+        wrong = [item for item in patterns if item.startswith(RULES_FOLDER.rstrip("/"))]
+    return [f"'Allowed paths' must not list '{pattern}': {reason}" for pattern in wrong]
 
 
 def _is_entry(entry: object) -> bool:
@@ -231,7 +239,7 @@ def validate(backlog: Path = BACKLOG) -> list[str]:
             found += _task_problems(fields, sections)
             # Finished tasks from before this rule stay as they are.
             if entry["status"] != "done":
-                found += _owner_only_problems(sections)
+                found += _rules_folder_problems(fields, sections)
             epic = fields.get("epic")
             if isinstance(epic, str) and epic:
                 if entry["status"] == "todo":
@@ -264,12 +272,12 @@ def _pattern_to_regex(pattern: str) -> str:
     return "".join(wildcards.get(part, re.escape(part)) for part in parts)
 
 
-def is_allowed(path: str, patterns: list[str]) -> bool:
+def is_allowed(path: str, patterns: list[str], rules: bool = False) -> bool:
     """Match a repository-relative path with `Allowed paths` lines (exact paths and `**`).
 
-    Files in `OWNER_ONLY` never match.
+    Files in `RULES_FOLDER` match only for a rules task, and for that one no other file does.
     """
-    if ".." in path.split("/") or path.startswith(OWNER_ONLY):
+    if ".." in path.split("/") or path.startswith(RULES_FOLDER) != rules:
         return False
     return any(
         re.fullmatch(_pattern_to_regex(pattern), path, re.DOTALL)

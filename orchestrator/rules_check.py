@@ -1,0 +1,90 @@
+"""Check that new architecture rules still detect what the rules of the last commit detected.
+
+Used by run.py for tasks with `rules: true`. Design: docs/agent-workflow.md, "Rules task".
+"""
+
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+import gate
+from backlog import RULES_FOLDER
+from gate import Runner
+
+# The names of the passed tests are needed, and the default verbosity prints only the failed ones.
+TEST_COMMAND = ["dotnet", "test", RULES_FOLDER.rstrip("/"), "--nologo", "--logger", "console;verbosity=normal"]
+PASSED_TEST = re.compile(r"^\s+Passed (\S.*) \[[^\]]+\]$", re.MULTILINE)
+
+
+class _CheckError(Exception):
+    """A git command of the check failed."""
+
+
+def _judges(name: str) -> bool:
+    """Tell the tests and fixtures, which prove the rules, from the rules themselves."""
+    return name.endswith("Tests.cs") or name.startswith(f"{RULES_FOLDER}Fixtures/")
+
+
+def _git(runner: Runner, directory: Path, *arguments: str) -> str:
+    code, output = runner(["git", *arguments], directory)
+    if code != 0:
+        raise _CheckError(f"git {arguments[0]} failed: {output.strip()}")
+    return output
+
+
+def _names(output: str) -> list[str]:
+    return [name for name in output.split("\0") if name]
+
+
+def _use_new_rules(root: Path, tree: Path, committed: list[str], runner: Runner) -> None:
+    """Replace the rules in the worktree with those of the task; its tests and fixtures stay those of `HEAD`."""
+    listed = _git(runner, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", RULES_FOLDER)
+    for name in committed:
+        if not _judges(name):
+            (tree / name).unlink()
+    for name in _names(listed):
+        # A file that the task deleted is still listed.
+        if not _judges(name) and (root / name).is_file():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            # Without the old modification time: the build would take the file for one it has already compiled.
+            shutil.copyfile(root / name, tree / name)
+
+
+def _compare(root: Path, tree: Path, committed: list[str], runner: Runner) -> tuple[bool, list[str]]:
+    _git(runner, root, "worktree", "add", "--quiet", "--detach", str(tree), "HEAD")
+    # First with the old rules: a project file that leaves out the old tests would otherwise look like a success.
+    _, output = runner(TEST_COMMAND, tree)
+    expected = set(PASSED_TEST.findall(output))
+    if not expected:
+        return False, ["No test of the last commit passes with its own rules:", *gate.trim_tests(output)]
+    _use_new_rules(root, tree, committed, runner)
+    code, output = runner(TEST_COMMAND, tree)
+    if code != 0:
+        return False, ["The tests and fixtures of the last commit fail with the new rules:", *gate.trim_tests(output)]
+    if missing := sorted(expected.difference(PASSED_TEST.findall(output))):
+        return False, ["Tests of the last commit did not run with the new rules:", *missing]
+    return True, [f"{len(expected)} tests of the last commit pass with the new rules"]
+
+
+def check(root: Path, runner: Runner) -> tuple[bool, list[str]]:
+    """Run the tests and fixtures of `HEAD` against the rules in the working tree, which is not changed.
+
+    An exception of `runner`, such as an immediate stop, also removes the temporary worktree.
+    """
+    try:
+        committed = _names(_git(runner, root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", RULES_FOLDER))
+        if not any(name.endswith("Tests.cs") for name in committed):
+            return True, [f"nothing to compare: the last commit has no tests in {RULES_FOLDER}"]
+        with tempfile.TemporaryDirectory(prefix="rules-check-") as directory:
+            tree = Path(directory) / "tree"
+            try:
+                passed, lines = _compare(root, tree, committed, runner)
+            finally:
+                # Not with `runner`: a stop must not interrupt the cleanup. Forced twice, because a worktree
+                # whose creation was interrupted is locked.
+                gate.run_in_own_session(["git", "worktree", "remove", "--force", "--force", str(tree)], root)
+    except (_CheckError, OSError) as error:
+        return False, [str(error)]
+    return passed, [line.replace(f"{tree}{os.sep}", "") for line in lines]
