@@ -106,7 +106,7 @@
     {"id": "C-044", "file": "changes/C-044-fix-blocker.md", "status": "done", "depends_on": []},
     {"id": "C-045", "file": "changes/C-045-jwt-validation-hardening.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-046", "file": "changes/C-046-security-event-logging.md", "status": "done", "depends_on": ["C-045"]},
-    {"id": "C-047", "file": "changes/C-047-private-paths-in-logs.md", "status": "todo", "depends_on": ["E05-T011"]},
+    {"id": "C-047", "file": "changes/C-047-private-paths-in-logs.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-048", "file": "changes/C-048-no-store-responses.md", "status": "todo", "depends_on": ["C-047"]},
     {"id": "C-049", "file": "changes/C-049-keycloak-https.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-050", "file": "changes/C-050-input-rules.md", "status": "todo", "depends_on": ["E05-T011"]},

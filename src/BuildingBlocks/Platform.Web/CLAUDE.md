@@ -33,7 +33,7 @@ Automatic in the Mediator pipeline (registered by `AddPlatformWeb`, nothing to a
 
 ## Not here
 - Module error codes (module `Domain/`), database access (`Platform.Persistence`), authentication (`Platform.Auth`), permission manifests ([ADR-0011](../../../docs/adr/0011-module-manifest.md), later epic).
-- Personal data in logs: no message content; routes, not paths; exception logs carry type + stack, never the message (don't pass the exception to `ILogger`). The error log keeps paths and the full exception (access-controlled, see docs/errors.md).
+- Personal data in logs: no message content; routes, not paths; exception logs carry type + stack, never the message (don't pass the exception to `ILogger`). The error log keeps paths and the full exception (access-controlled, see docs/errors.md). `PathFreeLoggerFactory` drops every `Microsoft.AspNetCore.*` entry with a `Path`, `QueryString` or `SourceValue` value (and Kestrel's bad request text), at every level: there is no "Request starting/finished" line.
 - `RequestContextMiddleware` stays first in `UsePlatformWeb`: W3C activity + `Service` log scope for all later logs.
 
 ## Test

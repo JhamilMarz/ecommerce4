@@ -131,8 +131,7 @@ public sealed class ReadUsersEndpointTests(PlatformApi api) : IClassFixture<Plat
         var id = api.Keycloak.AddUser("secret.reader@acme.test", pending: false, _tenantId);
         using var client = CreateReaderClient(_tenantId);
 
-        // Without a search: ASP.NET Core hosting logs the query string of every request.
-        await GetOkAsync(client, Users);
+        await GetOkAsync(client, $"{Users}?search=secret.reader");
         await GetOkAsync(client, $"{Users}/{id}");
 
         Assert.DoesNotContain(
