@@ -109,6 +109,7 @@
     {"id": "C-047", "file": "changes/C-047-private-paths-in-logs.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-048", "file": "changes/C-048-no-store-responses.md", "status": "done", "depends_on": ["C-047"]},
     {"id": "C-049", "file": "changes/C-049-keycloak-https.md", "status": "blocked", "depends_on": ["E05-T011"]},
+    {"id": "C-068", "file": "changes/C-068-blocker-several-files.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-050", "file": "changes/C-050-input-rules.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-051", "file": "changes/C-051-identity-state-cancellation.md", "status": "todo", "depends_on": ["C-050"]},
     {"id": "C-052", "file": "changes/C-052-user-e2e-gaps.md", "status": "todo", "depends_on": ["C-051"]},
