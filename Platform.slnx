@@ -11,6 +11,10 @@
   <Folder Name="/src/Host/">
     <Project Path="src/Host/Platform.Host/Platform.Host.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Identity/">
+    <Project Path="src/Modules/Identity/Platform.Modules.Identity.Contracts/Platform.Modules.Identity.Contracts.csproj" />
+    <Project Path="src/Modules/Identity/Platform.Modules.Identity/Platform.Modules.Identity.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Tenants/">
     <Project Path="src/Modules/Tenants/Platform.Modules.Tenants.Contracts/Platform.Modules.Tenants.Contracts.csproj" />
     <Project Path="src/Modules/Tenants/Platform.Modules.Tenants/Platform.Modules.Tenants.csproj" />
@@ -20,6 +24,7 @@
     <Project Path="tests/Platform.Auth.Tests/Platform.Auth.Tests.csproj" />
     <Project Path="tests/Platform.Host.Tests/Platform.Host.Tests.csproj" />
     <Project Path="tests/Platform.Keycloak.Tests/Platform.Keycloak.Tests.csproj" />
+    <Project Path="tests/Platform.Modules.Identity.Tests/Platform.Modules.Identity.Tests.csproj" />
     <Project Path="tests/Platform.Modules.Tenants.Tests/Platform.Modules.Tenants.Tests.csproj" />
     <Project Path="tests/Platform.MultiTenancy.Tests/Platform.MultiTenancy.Tests.csproj" />
     <Project Path="tests/Platform.Persistence.Tests/Platform.Persistence.Tests.csproj" />

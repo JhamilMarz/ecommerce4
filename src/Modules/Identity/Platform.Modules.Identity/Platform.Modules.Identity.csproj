@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="Platform.Modules.Identity.Tests" />
+    <!-- The code Mediator generates in the host names the internal handlers (ADR-0004). -->
+    <InternalsVisibleTo Include="Platform.Host" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Platform.Modules.Identity.Contracts/Platform.Modules.Identity.Contracts.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/Platform.Keycloak/Platform.Keycloak.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/Platform.Web/Platform.Web.csproj" />
+  </ItemGroup>
+</Project>

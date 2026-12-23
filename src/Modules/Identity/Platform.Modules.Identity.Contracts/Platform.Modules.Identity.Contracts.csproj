@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Public DTOs and integration events of the Identity module. Never references the implementation. -->
+</Project>
