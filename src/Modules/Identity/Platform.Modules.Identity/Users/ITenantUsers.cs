@@ -45,6 +45,15 @@ internal interface ITenantUsers
     Task SendInvitationAsync(Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Changes the names, language and time zone of a user; everything else stays. The caller has checked that the
+    /// user belongs to its tenant.
+    /// </summary>
+    /// <param name="userId">Id of the user.</param>
+    /// <param name="profile">The new values.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    Task UpdateAsync(Guid userId, TenantUserProfile profile, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Lets a user sign in and refresh tokens, or stops it. The sessions stay: see <see cref="EndSessionsAsync"/>.
     /// The caller has checked that the user belongs to its tenant.
     /// </summary>
@@ -74,6 +83,13 @@ internal sealed record NewTenantUser(
     string LastName,
     string Locale,
     string TimeZone);
+
+/// <summary>Validated data of a user that can change. Holds personal data: never log it.</summary>
+/// <param name="FirstName">First name.</param>
+/// <param name="LastName">Last name.</param>
+/// <param name="Locale">Language.</param>
+/// <param name="TimeZone">Time zone, an IANA id.</param>
+internal sealed record TenantUserProfile(string FirstName, string LastName, string Locale, string TimeZone);
 
 /// <summary>A user of a tenant. Holds personal data: never log it.</summary>
 /// <param name="Id">User id, the claim <c>sub</c>.</param>

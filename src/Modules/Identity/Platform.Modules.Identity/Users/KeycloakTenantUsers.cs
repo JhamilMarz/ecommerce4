@@ -100,6 +100,36 @@ internal sealed partial class KeycloakTenantUsers(
         Require(response, HttpStatusCode.NoContent);
     }
 
+    // Keycloak replaces the attributes as a whole and clears an email that does not come with them, so both are
+    // read first. Nothing else is sent: an old "enabled" would undo a parallel disable.
+    public async Task UpdateAsync(Guid userId, TenantUserProfile profile, CancellationToken cancellationToken)
+    {
+        var path = $"{Users}/{userId:D}";
+        using var read = await http.GetAsync(path, cancellationToken);
+        var current = (JsonObject)await ReadAsync(read, typeof(JsonObject), cancellationToken);
+
+        // Without the email the update would destroy data.
+        if (current["email"] is not { } email)
+        {
+            throw Unexpected(read.StatusCode);
+        }
+
+        var attributes = current["attributes"]?.DeepClone() as JsonObject ?? [];
+        attributes["locale"] = new JsonArray(profile.Locale);
+        attributes["zoneinfo"] = new JsonArray(profile.TimeZone);
+
+        var update = new JsonObject
+        {
+            ["username"] = current["username"]?.DeepClone(),
+            ["email"] = email.DeepClone(),
+            ["firstName"] = profile.FirstName,
+            ["lastName"] = profile.LastName,
+            ["attributes"] = attributes,
+        };
+        using var response = await http.PutAsJsonAsync(path, update, cancellationToken);
+        Require(response, HttpStatusCode.NoContent);
+    }
+
     // Only this field: Keycloak keeps the others.
     public async Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken)
     {

@@ -119,6 +119,9 @@ public sealed class InviteUserHandlerTests
             return EmailFailure is null ? Task.CompletedTask : Task.FromException(EmailFailure);
         }
 
+        public Task UpdateAsync(Guid userId, TenantUserProfile profile, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

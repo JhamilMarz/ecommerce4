@@ -82,6 +82,7 @@ public sealed partial class FakeKeycloak
         {
             ("POST", ["users"]) => await CreateUserAsync(request, cancellationToken),
             ("GET", ["users"]) => SearchUsers(uri),
+            ("GET", ["users", var user]) => GetUser(Guid.Parse(user)),
             ("PUT", ["users", var user]) => await UpdateUserAsync(request, Guid.Parse(user), cancellationToken),
             ("POST", ["users", var user, "logout"]) => Logout(Guid.Parse(user)),
             ("PUT", ["users", var user, "execute-actions-email"]) => SendEmail(Guid.Parse(user), uri),
@@ -181,6 +182,11 @@ public sealed partial class FakeKeycloak
         return Json(new JsonArray(
             [.. Users.Values.Where(user => HasEmail(user, email)).Select(user => user.DeepClone())]));
     }
+
+    private HttpResponseMessage GetUser(Guid userId) =>
+        Users.TryGetValue(userId, out var user)
+            ? Json(user.DeepClone())
+            : new HttpResponseMessage(HttpStatusCode.NotFound);
 
     private HttpResponseMessage Member(Guid organizationId, Guid userId) =>
         Members.ContainsKey((organizationId, userId))

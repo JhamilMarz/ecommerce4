@@ -8,7 +8,7 @@ Users of the tenants. Rules: [docs/architecture.md](../../../../docs/architectur
 - Not tenants (Tenants), roles or permissions of users (Access).
 - Contracts and events published or consumed: none yet.
 - Error codes (`Domain/IdentityErrors.cs`): `IDENTITY.EMAIL_TAKEN` (409), `IDENTITY.USER_NOT_FOUND` (404), `IDENTITY.CANNOT_DISABLE_SELF` (422), `IDENTITY.CANNOT_ENABLE_SELF` (422: the token of a disabled user must not undo the disable).
-- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`), `identity.users.read` (`GET /api/identity/users`, `GET /api/identity/users/{id}`), `identity.users.update` (`POST /api/identity/users/{id}/disable` and `/enable`).
+- Permissions (`Domain/IdentityPermissions.cs`): `identity.users.invite` (`POST /api/identity/users`), `identity.users.read` (`GET /api/identity/users`, `GET /api/identity/users/{id}`), `identity.users.update` (`PUT /api/identity/users/{id}`, `POST /api/identity/users/{id}/disable` and `/enable`).
 
 ## Keycloak
 Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Keycloak` ([Platform.Keycloak](../../../BuildingBlocks/Platform.Keycloak/CLAUDE.md)) and `Platform:Identity` (`PlatformIdentityOptions`: client, redirect URI and lifetime of the invitation).
@@ -16,7 +16,7 @@ Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Ke
 - `TenantUser` and `NewTenantUser` hold personal data: log ids only.
 - `TimeZone` is editable by the user in Keycloak: treat it as untrusted.
 - Lists have `HasMore`, no total.
-- `PUT users/{id}`: send the email with the attributes, or Keycloak clears it. Attributes are replaced as a whole. A body with only `enabled` keeps every field.
+- `PUT users/{id}`: send the email with the attributes, or Keycloak clears it. Attributes are replaced as a whole: read `users/{id}` and send the others back (`UpdateAsync`). A body with only `enabled` keeps every field.
 - Disabled users keep their sessions: disable, then end them (`EndSessionsAsync`).
 - Never put a user in a second organization: Keycloak allows it. `AddAsync` checks again after joining, because of parallel invitations. From the join on it ignores cancellation, and any failure removes the membership.
 - `AddAsync` adopts the user a failed invitation left (same email, pending, enabled, no organization); any other existing email is taken.

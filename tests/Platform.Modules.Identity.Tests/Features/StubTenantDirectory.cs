@@ -47,6 +47,15 @@ internal sealed class StubTenantDirectory : ITenantUsers
     /// <summary>While set, ending the sessions fails.</summary>
     public Exception? SessionsFailure { get; set; }
 
+    /// <summary>Data sent to update users, in order.</summary>
+    public List<(Guid UserId, TenantUserProfile Profile)> Updates { get; } = [];
+
+    public Task UpdateAsync(Guid userId, TenantUserProfile profile, CancellationToken cancellationToken)
+    {
+        Updates.Add((userId, profile));
+        return Task.CompletedTask;
+    }
+
     public Task SetEnabledAsync(Guid userId, bool enabled, CancellationToken cancellationToken)
     {
         Writes.Add((enabled ? "enable" : "disable", userId, cancellationToken));

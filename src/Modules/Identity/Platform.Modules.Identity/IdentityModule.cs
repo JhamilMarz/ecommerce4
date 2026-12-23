@@ -9,6 +9,7 @@ using Platform.Modules.Identity.Features.EnableUser;
 using Platform.Modules.Identity.Features.GetUser;
 using Platform.Modules.Identity.Features.InviteUser;
 using Platform.Modules.Identity.Features.ListUsers;
+using Platform.Modules.Identity.Features.UpdateUser;
 using Platform.Modules.Identity.Users;
 using Platform.Web.Modules;
 
@@ -35,6 +36,7 @@ public sealed class IdentityModule : IModule
         // One line per validator; without it the pipeline skips the validation. Mediator registers the handlers.
         services.AddScoped<IValidator<InviteUserCommand>, InviteUserValidator>();
         services.AddScoped<IValidator<ListUsersQuery>, ListUsersValidator>();
+        services.AddScoped<IValidator<UpdateUserCommand>, UpdateUserValidator>();
     }
 
     /// <inheritdoc />
@@ -45,5 +47,6 @@ public sealed class IdentityModule : IModule
         endpoints.MapListUsers();
         endpoints.MapDisableUser();
         endpoints.MapEnableUser();
+        endpoints.MapUpdateUser();
     }
 }
