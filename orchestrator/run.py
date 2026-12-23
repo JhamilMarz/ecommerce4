@@ -11,6 +11,7 @@ import dataclasses
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -45,6 +46,9 @@ METRICS = "backlog/metrics.jsonl"
 PENDING_METRICS = "backlog/.metrics-pending.jsonl"
 
 REPORT_HEADING = "## Last answer of the implementer"
+# The last section of a failure file, always written: what `--resume` reads is then never part of the answer.
+FINDINGS_HEADING = "## Findings of all attempts"
+GATE_STEP = "gate: "
 
 LIMIT_EXIT_CODE = 2
 STOP_EXIT_CODE = 130  # An immediate stop; the same code a shell reports for Ctrl+C.
@@ -88,6 +92,7 @@ class Failure(NamedTuple):
     output: str
     attempts: int
     report: str = ""  # The last answer of the implementer; it often says what the owner must do.
+    blocker: str = ""  # The causes outside the task that ended the retries.
 
 
 class StopNow(BaseException):
@@ -377,12 +382,13 @@ def _implement(
     task: Task,
     implementer: Callable[[str], AgentResult],
     feedback: str | None,
+    previous_answer: str,
     head: str,
     root: Path,
     attempt: int,
 ) -> tuple[Failure | None, str]:
     """Run the implementer once and return its answer; a failure here needs the owner."""
-    result = implementer(agents.build_prompt(task, feedback))
+    result = implementer(agents.build_prompt(task, feedback, previous_answer))
     if not result.completed:
         return Failure("agent", result.output, attempt), ""
     print(result.output, flush=True)
@@ -414,7 +420,21 @@ def _check(
         return Failure("inbox", _limit([header, *entries]), attempt)
     result = run_gate()
     _collect_flaky(findings, result)
-    return None if result.passed else Failure(f"gate: {result.step}", result.output, attempt)
+    return None if result.passed else Failure(f"{GATE_STEP}{result.step}", result.output, attempt)
+
+
+def _blockers(task: Task, answer: str, root: Path) -> str:
+    """Return the blockers of an answer that name a file outside `Allowed paths`, one per line.
+
+    Another implementer run cannot fix these. A blocker without a file does not say that, so it is not one of them.
+    """
+    lines = []
+    for finding in agents.parse_followups(answer):
+        # Agents also write absolute paths and line numbers, which must not put an allowed file outside.
+        path = re.sub(r":\d+$", "", finding["path"].strip()).removeprefix(f"{root}/").removeprefix("./")
+        if finding["type"] == "blocker" and path and not backlog.is_allowed(path, task.allowed_paths):
+            lines.append(f"- {finding['path']}: {finding['text']}")
+    return "\n".join(lines)
 
 
 def complete(
@@ -430,8 +450,10 @@ def complete(
     """Repeat implementer, gate and review until all pass; return the last failure when they do not.
 
     With `resumed`, the last answer of the implementer of a blocked task, the first attempt runs no implementer:
-    it checks and reviews the changes that are already in the working tree.
-    A retry that changes nothing ends the loop: another one would fail in the same way.
+    it checks and reviews the changes that are already in the working tree. `findings` then has those of the
+    blocked task.
+    A retry that changes nothing ends the loop: another one would fail in the same way. So does a failed gate
+    when the implementer reported a blocker outside `Allowed paths`.
     What the agents report in any attempt is added to `findings`, and their usage to `records`.
     Raises `UsageLimitReached` when an agent hits the usage limit of the plan.
     """
@@ -452,7 +474,8 @@ def complete(
         label = "no implementer" if check_only else f"{agents.MODEL_IDS[model]}, effort {effort}"
         print(f"{task.id}: attempt {attempt} of {MAX_ATTEMPTS} ({label})", flush=True)
         if check_only:
-            if agents.FOLLOWUPS_BLOCK.search(report):
+            # A failure file without findings was written before they were kept there.
+            if not findings and agents.FOLLOWUPS_BLOCK.search(report):
                 _collect(findings, "implementer", agents.parse_followups(report))
             failure = _check(task, run_gate, baseline, root, attempt, findings)
         elif not review_only:
@@ -460,7 +483,7 @@ def complete(
             runs += 1
             # The agent reads the model and the effort from the task.
             implementer = _metered(agent, "implementer", current, attempt, model, effort, records, findings)
-            problem, answer = _implement(current, implementer, feedback, head, root, attempt)
+            problem, answer = _implement(current, implementer, feedback, report, head, root, attempt)
             if problem:
                 _settle(records, problem.step)
                 return problem if problem.report else problem._replace(report=report)
@@ -474,6 +497,10 @@ def complete(
             # A gate failure can be flaky, so the gate runs again even without changes.
             failure = _check(task, run_gate, baseline, root, attempt, findings)
             _settle(records, failure.step if failure else "passed")
+            # Only of an answer of this run: the owner may have fixed what the one of a resumed task reported.
+            if failure and failure.step.startswith(GATE_STEP) and (blocker := _blockers(task, report, root)):
+                print(f"{task.id}: the cause is outside the task, stopping\n{blocker}", flush=True)
+                return failure._replace(report=report, blocker=blocker)
             if failure and stuck:
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return failure._replace(report=report)
@@ -528,16 +555,35 @@ def _commit(task: Task, root: Path) -> Failure | None:
     return None
 
 
-def _block(task: Task, failure: Failure, root: Path) -> None:
-    """Record the failure for the owner; the changes stay in the working tree."""
+def _block(task: Task, failure: Failure, findings: list[dict[str, str]], root: Path) -> None:
+    """Record the failure and the findings for the owner and `--resume`; the changes stay in the working tree."""
     report = root / _failure_name(task.id)
     text = f"# {task.id} failed\n\n- Step: {failure.step}\n- Attempts: {failure.attempts}\n"
     text += f"\n~~~\n{failure.output}\n~~~\n"
+    if failure.blocker:
+        text += f"\n## Blocker\n\n{failure.blocker}\n"
     if failure.report:
         text += f"\n{REPORT_HEADING}\n\n{failure.report}\n"
-    report.write_text(text, encoding="utf-8")
+    text += f"\n{FINDINGS_HEADING}\n\n"
+    report.write_bytes(text.encode(errors="replace") + _json_lines(findings))
     backlog.set_status(task.id, "blocked", root / "backlog")
     print(f"{task.id}: blocked at {failure.step}, see {report.relative_to(root)}")
+
+
+def _read_failure(content: bytes) -> tuple[str, list[dict[str, str]]]:
+    """Return the last answer of the implementer and the findings that a failure file keeps."""
+    text = content.decode(errors="replace")
+    body, heading, section = text.rpartition(f"\n{FINDINGS_HEADING}\n")
+    if not heading:
+        body, section = text, ""
+    findings = []
+    # Not `splitlines`: a JSON string can hold a line separator that it would split at.
+    for line in section.split("\n"):
+        # The owner may edit the file; a line that is no longer JSON is left out.
+        with contextlib.suppress(ValueError, RecursionError):
+            if line.startswith("{"):
+                findings.append(json.loads(line))
+    return body.partition(f"\n{REPORT_HEADING}\n")[2].strip(), findings
 
 
 def _print_summary(root: Path) -> None:
@@ -570,10 +616,12 @@ def _run_task(
     root: Path,
     totals: Totals,
     resumed: str | None = None,
+    kept: list[dict[str, str]] | None = None,
 ) -> bool:
+    """Run one task to its commit, approval or block; `kept` has the findings of the blocked task it resumes."""
     backlog.set_status(task.id, "doing", root / "backlog")
     totals.groups.add(efficiency.group_of(task.id))
-    findings: list[dict[str, str]] = []
+    findings = list(kept or [])
     records: list[dict] = []
     # Read before the agents run: what they write to this ignored file is not checked, so it is discarded.
     pending = _read(root / PENDING_METRICS)
@@ -603,7 +651,7 @@ def _run_task(
         if failure := _commit(task, root):
             _restore(root / INBOX, inbox)
     if failure:
-        _block(task, failure, root)
+        _block(task, failure, findings, root)
         blocked = {"task": task.id, "role": "orchestrator", "outcome": "blocked", "step": failure.step}
         _append(METRICS, [blocked], root)
     else:
@@ -651,11 +699,11 @@ def resume(task_id: str, agent: Agent, reviewer: Agent, run_gate: Gate, root: Pa
         raise OrchestratorError(_limit(["changed files outside `Allowed paths`:", *violations]))
     failure_file = root / _failure_name(task_id)
     content = _read(failure_file)
-    report = (content or b"").decode(errors="replace").partition(f"\n{REPORT_HEADING}\n")[2].strip()
+    report, findings = _read_failure(content or b"")
     failure_file.unlink(missing_ok=True)
     totals = Totals()
     try:
-        succeeded = _run_task(task, agent, reviewer, run_gate, root, totals, report)
+        succeeded = _run_task(task, agent, reviewer, run_gate, root, totals, report, findings)
     except BaseException as error:
         _restore(failure_file, content)
         backlog.set_status(task_id, "blocked", root / "backlog")

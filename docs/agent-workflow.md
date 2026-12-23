@@ -58,13 +58,13 @@ Task size: one commit, roughly ≤ 300 changed lines, verifiable by tests. Prefe
 Change tasks use the same format with `epic: changes`, live in `backlog/changes/`, are listed in the index as `changes/C-<nnn>-*.md` and run like any other task.
 
 ## Inbox and triage
-`backlog/inbox.jsonl` keeps what agents find while they work. When a task passes review, the orchestrator appends one line per finding and commits it with the task; a blocked task stores nothing.
+`backlog/inbox.jsonl` keeps what agents find while they work. When a task passes review, the orchestrator appends one line per finding and commits it with the task. A blocked task adds nothing to the inbox: the findings of all its attempts wait in its failure file, and a successful `--resume` stores each one once.
 ```json
 {"task": "E03-T001", "source": "implementer", "type": "defect", "text": "what and where", "path": "src/x.cs"}
 ```
 | `source` | `type` | From |
 |---|---|---|
-| `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`) |
+| `implementer` | `defect`, `convention`, `deferred`, `doc-drift`, `process`, `blocker` | the last ` ```followups ` block of the answer (JSON list of `type`, `text`, `path`). `blocker`: the cause of a failure the task cannot fix; `path` names the file to fix, `text` the cause and the exact fix |
 | `implementer` | `unparsed` | last 40 lines of an answer without a valid block |
 | `reviewer` | `review-note` | `notes` of the review JSON |
 | `orchestrator` | `process` | each distinct permission denial of the task |
@@ -95,7 +95,8 @@ loop: pick first `todo` task whose depends_on are all `done`
   triage task and inbox.jsonl still has entries → fail (step inbox), retried like a gate failure
   gate: context (sizes, secrets) → build (no warnings) → format check → tests (with architecture tests) → coverage → orchestrator tests
      1 to 3 failed tests run once more; if they pass, the gate continues and each one goes to the inbox as flaky
-     fail → feed back only the relevant error lines (trimmed), retry ≤ 2
+     fail → feed back only the relevant error lines (trimmed) and the end of the previous answer, retry ≤ 2
+     gate failed and the answer has a blocker outside Allowed paths → stop retrying, same as below
      retry changed nothing → stop retrying, same as below
      still failing → write backlog/<id>.failure.md, status = blocked, STOP and notify owner
   reviewer: new process, diff vs acceptance criteria + allowed paths + ADRs → approve / reject with reasons (counts as a retry)
@@ -114,7 +115,9 @@ The owner only intervenes on `blocked` and `approval`, and can stop a run at any
 - A run holds a lock on `orchestrator.lock` in the git directory, with its process id. A second run in the repository is refused; `--stop` signals the holder (`SIGUSR1`, with `--now` `SIGTERM`). A free lock means that no run is active, so an old file never matters.
 - Git and, under `run.py`, the gate commands run in their own sessions, so Ctrl+C does not reach them; `gate.py` started by hand stops at the first one.
 
-- `blocked`: the failure file has the last error and the last answer of the implementer. The changes stay in the working tree. When the cause was outside the task, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
+- A retry gets the failure and the previous answer: its last 40 lines, without the `followups` block.
+- A `blocker` ends the retries only when the gate failed and its `path` is outside `Allowed paths`; it never makes a gate pass. With an empty or allowed `path`, or at `allowed paths`, `inbox` or `review`, the task is retried. The blocker in the answer of a resumed task does not count: the owner may have fixed it.
+- `blocked`: the failure file has the last error, the blocker if it ended the retries, the last answer of the implementer and the findings of all attempts. The changes stay in the working tree. When the cause was outside the task, fix and commit it, then run `python3 orchestrator/run.py --resume <id>`: it runs the gate and the reviewer on the existing changes and commits them. The implementer runs only when one of them still finds a problem. To start from scratch instead, discard the changes and set the status to `todo`.
 - `approval`: agents cannot write to `.claude/`, because those files are their own instructions. The implementer writes the new version to `backlog/proposal/` and the reviewer checks it as part of the diff. `python3 orchestrator/run.py --approve <id>` shows the change, asks, applies it, runs the gate and commits.
 
 ## Models, effort and limits
@@ -160,9 +163,9 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Parallel agents | serial for now; trigger in `docs/roadmap.md` | Deferred |
 | Notifications | the owner reads the output of `run.py` | Not handled |
 | Known blocker reported by an earlier task | the finding waits in the inbox for the triage at the end of the epic, so a later task hits it again (E04-T003 reported what blocked E04-T007) | After E04 |
-| Failure with a cause outside `Allowed paths` | still retried with a higher effort, although the implementer already gave the fix; rule 6 of `implementer.md` ("fix what fails") has no exception for it | After E04 |
-| Context of a retry | gets the gate error, not the previous answer, so it diagnoses again | After E04 |
-| Findings of a blocked task | only those of the last answer survive a resume | After E04 |
+| Failure with a cause outside `Allowed paths` | a `blocker` of the implementer with a `path` outside them ends the retries of a failed gate; the failure file has the fix | Done |
+| Context of a retry | the failure and the last 40 lines of the previous answer | Done |
+| Findings of a blocked task | the failure file keeps those of all attempts and roles; `--resume` stores each once | Done |
 | Stopping a run | Ctrl+C or `run.py --stop`: after the current task; a second Ctrl+C or `--stop --now`: at once, the attempt is undone. Closing the terminal (SIGHUP) works like `--stop --now`; under `nohup` the run goes on. Output whose reader is gone (closed terminal, `\| tee` ended by Ctrl+C) is dropped: the run does not fail on it | Done |
 | CPU of a run | agents, their commands and the gate get half of the threads (`--cpus N` changes it): `run.py` starts again in a systemd user scope with `CPUQuota` in `background.slice`, else `nice` and CPU affinity; the first output line says which. Full rebuild and gate on 12 threads: 98 s without a limit (20 s of them at 95 % CPU or more), 102 s with 6 threads (none), 129 s with 4, 115 s with affinity. Containers are not included (about 0.4 threads on average). A run, `--resume` and `--approve` first shut down the .NET build servers, so that none started outside the limit is reused; a build started by hand during a run can still leave a compiler server outside the limit | Done |
 | Scheduled retry after the plan limit | the owner starts `run.py` again after the reset time | After E04 |

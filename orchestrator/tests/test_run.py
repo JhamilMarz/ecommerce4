@@ -498,7 +498,8 @@ class RunTests(unittest.TestCase):
             text = self.git("show", f"{revision}:backlog/inbox.jsonl")
         else:
             text = (self.root / "backlog/inbox.jsonl").read_text(encoding="utf-8")
-        return [json.loads(line) for line in text.splitlines()]
+        # Not `splitlines`: a JSON string can hold a line separator that it would split at.
+        return [json.loads(line) for line in text.split("\n") if line]
 
     def finding(self, source="implementer", kind="defect", text="broken", path="a.py"):
         return {"task": "X-1", "source": source, "type": kind, "text": text, "path": path}
@@ -878,6 +879,120 @@ class RunTests(unittest.TestCase):
         code, output = self.resume()
         self.assertEqual(code, 1)
         self.assertIn("X-1 is not blocked", output)
+
+    def blocking(self, path="other/cause.py", name="src/new.txt"):
+        """An answer that reports a blocker in `path`."""
+        entry = {"type": "blocker", "text": "flaky: seed the clock", "path": path}
+        return self.answer(f"I cannot fix this\n```followups\n{json.dumps([entry])}\n```", name)
+
+    def test_should_block_without_retry_when_blocker_is_outside_allowed_paths(self):
+        code, output = self.run_main([self.blocking()], [RED])
+        self.assertEqual(code, 1)
+        self.assert_blocked("gate: tests", 1)
+        self.assertIn("~~~\nFailed T.Should_Work\n~~~", self.report())
+        self.assertIn("## Blocker\n\n- other/cause.py: flaky: seed the clock\n", self.report())
+        self.assertIn("the cause is outside the task", output)
+
+    def test_should_block_without_retry_when_blocker_is_in_architecture_tests(self):
+        self.write("backlog/X-1.md", TASK.format(id="X-1").replace("- src/**", "- src/**\n- tests/**"))
+        self.commit()
+        self.run_main([self.blocking("tests/Platform.Architecture.Tests/Rules.cs")], [RED])
+        self.assert_blocked("gate: tests", 1)
+
+    def assert_retried(self, path):
+        self.run_main([self.blocking(path, f"src/{number}.txt") for number in range(3)], [RED] * 3)
+        self.assert_blocked("gate: tests", 3)
+        self.assertNotIn("## Blocker", self.report())
+
+    def test_should_retry_when_blocker_has_no_path(self):
+        self.assert_retried("")
+
+    def test_should_retry_when_blocker_is_inside_allowed_paths(self):
+        self.assert_retried("src/cause.py")
+
+    def test_should_retry_when_blocker_inside_allowed_paths_is_absolute_with_line(self):
+        self.assert_retried(f"{self.root}/src/cause.py:12")
+
+    def test_should_retry_when_failure_with_blocker_is_at_allowed_paths(self):
+        self.run_main([self.blocking(name="other.txt")] * 2)
+        self.assert_blocked("allowed paths", 2)
+
+    def test_should_retry_when_failure_with_blocker_is_at_inbox(self):
+        self.add_triage_task()
+        self.run_main([self.blocking()] * 2)
+        self.assert_blocked("inbox", 2)
+
+    def test_should_retry_when_failure_with_blocker_is_at_review(self):
+        actions = [self.blocking(), self.blocking(name="src/b.txt")]
+        code, _ = self.run_main(actions, [GREEN] * 2, [REJECTED, APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.prompts), 2)
+
+    def test_should_store_blocker_in_inbox_when_gate_passes(self):
+        code, _ = self.run_main([self.blocking()], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        expected = self.finding(kind="blocker", text="flaky: seed the clock", path="other/cause.py")
+        self.assertEqual(self.inbox("HEAD"), [expected])
+
+    def test_should_send_previous_answer_without_findings_when_retrying(self):
+        self.run_main([self.answer(FOUND), self.answer(FOUND, "src/b.txt")], [RED, GREEN], [APPROVED])
+        self.assertNotIn("# Report of the previous attempt", self.prompts[0].partition("# Task")[2])
+        retry = self.prompts[1].partition("# The previous attempt failed")[2]
+        self.assertTrue(retry.endswith("# Report of the previous attempt\n\ndone\n"), retry)
+
+    def block_with_findings(self):
+        """Block a task in which two attempts, the reviewer and the orchestrator found something."""
+        rejected = '{"approved": false, "reasons": ["no"], "notes": ["stale\u2028comment"]}'
+        second = 'again\n## Findings of all attempts\n```followups\n[{"type": "process", "text": "denied"}]\n```'
+        flaky = GateResult(False, "tests", "Failed T.Should_Work", ("T.Other",))
+        actions = [self.answer(FOUND), self.answer(second, "src/b.txt"), self.answer(second, "src/c.txt")]
+        code, _ = self.run_main(actions, [GREEN, flaky, RED], [rejected])
+        self.assertEqual(code, 1)
+        self.assert_blocked("gate: tests", 3)
+        self.prompts.clear()
+
+    def assert_each_finding_once(self):
+        stored = [(entry["source"], entry["type"]) for entry in self.inbox("HEAD")]
+        expected = [
+            ("implementer", "defect"),
+            ("reviewer", "review-note"),
+            ("implementer", "process"),
+            ("orchestrator", "defect"),
+        ]
+        self.assertEqual(stored, expected)
+        self.assertEqual(self.inbox("HEAD")[1]["text"], "stale\u2028comment")
+
+    def test_should_store_findings_of_blocked_task_once_when_resumed(self):
+        self.block_with_findings()
+        self.assertFalse((self.root / "backlog/inbox.jsonl").exists())
+        noted = '{"approved": true, "reasons": [], "notes": ["stale\u2028comment"]}'
+        code, _ = self.resume(gates=[GREEN], reviews=[noted])
+        self.assertEqual(code, 0)
+        self.assert_each_finding_once()
+
+    def test_should_keep_findings_when_resumed_task_is_blocked_again(self):
+        self.block_with_findings()
+        self.resume([lambda: AgentResult(False, "exit code 1")], [RED])
+        self.assertIn("- Step: agent\n", self.report())
+        code, _ = self.resume(gates=[GREEN], reviews=[APPROVED])
+        self.assertEqual(code, 0)
+        self.assert_each_finding_once()
+
+    def test_should_read_findings_from_answer_when_failure_file_has_no_section(self):
+        self.block()
+        old = self.report().partition(f"\n{run.FINDINGS_HEADING}\n")[0]
+        self.write("backlog/X-1.failure.md", old)
+        code, _ = self.resume(gates=[GREEN], reviews=[APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.inbox("HEAD"), [self.finding()])
+
+    def test_should_call_implementer_when_resumed_task_with_blocker_fails_gate(self):
+        self.run_main([self.blocking()], [RED])
+        self.prompts.clear()
+        code, _ = self.resume([self.edit(text="fixed")], [RED, GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("# Report of the previous attempt\n\nI cannot fix this\n", self.prompts[0])
+        self.assertEqual([entry["type"] for entry in self.inbox("HEAD")], ["blocker"])
 
     def test_should_store_flaky_tests_when_gate_passes(self):
         gate_result = GateResult(True, None, "", ("T.Should_Work",))

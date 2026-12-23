@@ -20,9 +20,10 @@ TIMEOUT_SECONDS = 45 * 60
 MAX_FAILURE_LINES = 20
 MAX_TARGET_CHARS = 300
 
-FOLLOWUP_TYPES = ("defect", "convention", "deferred", "doc-drift", "process")
+FOLLOWUP_TYPES = ("defect", "convention", "deferred", "doc-drift", "process", "blocker")
 FOLLOWUPS_BLOCK = re.compile(r"^[ \t]*```[ \t]*followups[ \t\r]*\n(.*?)^[ \t]*```[ \t\r]*$", re.MULTILINE | re.DOTALL)
 MAX_UNPARSED_LINES = 40
+MAX_REPORT_LINES = 40  # Of the previous answer in the prompt of a retry.
 
 # Set for agent processes only: interactive sessions have long pauses, where the one-hour cache is cheaper.
 AGENT_ENVIRONMENT = {
@@ -109,11 +110,15 @@ def _task_section(task: Task) -> str:
     return f"# Task\n\n{task.path.read_text(encoding='utf-8').strip()}"
 
 
-def build_prompt(task: Task, failure: str | None = None) -> str:
-    """Join the agent rules, the task file and, on a retry, the previous failure."""
+def build_prompt(task: Task, failure: str | None = None, answer: str = "") -> str:
+    """Join the agent rules, the task file and, on a retry, the previous failure and the end of the previous answer."""
     parts = [_read_rules(IMPLEMENTER_RULES), _task_section(task)]
     if failure:
         parts.append(f"# The previous attempt failed\n\n{failure}")
+        # Without the findings: they are already collected, and the agent must not take them for its task.
+        if lines := FOLLOWUPS_BLOCK.sub("", answer).strip().splitlines():
+            report = "\n".join(lines[-MAX_REPORT_LINES:])
+            parts.append(f"# Report of the previous attempt\n\n{report}")
     return "\n\n".join(parts) + "\n"
 
 

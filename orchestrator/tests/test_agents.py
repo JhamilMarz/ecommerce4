@@ -198,6 +198,29 @@ class ImplementerTaskTests(unittest.TestCase):
                     self.assertEqual(self.runs(task(model), resumed), [(model, effort) for effort in efforts])
 
 
+class BuildPromptTests(unittest.TestCase):
+    def build(self, failure=None, answer=""):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "X-1.md"
+            path.write_text("task text", encoding="utf-8")
+            prompt = agents.build_prompt(Task("X-1", "Title", "sonnet", "feat(x)", [], [], "true", path), failure, answer)
+        return prompt.partition("task text")[2]
+
+    def test_should_add_report_after_failure_when_retrying(self):
+        answer = 'Cause found.\n\n```followups\n[{"type": "defect", "text": "x"}]\n```\n'
+        expected = "\n\n# The previous attempt failed\n\ngate\n\n# Report of the previous attempt\n\nCause found.\n"
+        self.assertEqual(self.build("gate", answer), expected)
+
+    def test_should_keep_last_40_lines_of_report(self):
+        answer = "\n".join(f"line {number}" for number in range(100)) + "\n```followups\n[]\n```"
+        report = self.build("gate", answer).partition("# Report of the previous attempt\n\n")[2]
+        self.assertEqual(report, "".join(f"line {number}\n" for number in range(60, 100)))
+
+    def test_should_add_no_report_when_there_is_no_failure_or_text(self):
+        self.assertEqual(self.build(None, "answer"), "\n")
+        self.assertNotIn("# Report", self.build("gate", "```followups\n[]\n```"))
+
+
 class CommandTests(unittest.TestCase):
     def test_should_ask_for_json_output_when_building_commands(self):
         self.assertEqual(option(agents.build_command("sonnet", "high"), "--output-format"), "json")
@@ -290,6 +313,10 @@ class ParseFollowupsTests(unittest.TestCase):
                 {"type": "process", "text": "denied", "path": ""},
             ],
         )
+
+    def test_should_read_blocker(self):
+        entry = {"type": "blocker", "text": "cause and fix", "path": "a.py"}
+        self.assertEqual(agents.parse_followups(self.block(json.dumps([entry]))), [entry])
 
     def test_should_return_nothing_when_list_is_empty(self):
         self.assertEqual(agents.parse_followups(f"Done.\n{self.block('[]')}"), [])
