@@ -1,4 +1,7 @@
-"""Limit the CPU of a run, so that the owner can work at the same time. Design: docs/agent-workflow.md."""
+"""Limit the CPU of a run or of a gate started by hand, so that the owner can work at the same time.
+
+Design: docs/agent-workflow.md.
+"""
 
 import contextlib
 import os
@@ -7,6 +10,8 @@ import sys
 
 # Set only for the second start of the process, the one inside the systemd scope.
 MARKER = "ORCHESTRATOR_CPU_SCOPE"
+# Inherited by every child process of a limited one.
+LIMITED = "ORCHESTRATOR_CPU_LIMITED"
 PROBE_SECONDS = 10
 NICENESS = 10
 
@@ -34,7 +39,13 @@ def apply(requested: int | None) -> None:
         with contextlib.suppress(OSError):
             os.nice(NICENESS)
         method = "CPU affinity and nice"
+    os.environ[LIMITED] = "1"
     print(f"CPU limit: {threads} of {total} threads ({method})", flush=True)
+
+
+def is_limited() -> bool:
+    """Tell whether a parent process already applied a limit; another scope would replace it instead of adding to it."""
+    return LIMITED in os.environ
 
 
 def _restart_in_scope(threads: int) -> None:

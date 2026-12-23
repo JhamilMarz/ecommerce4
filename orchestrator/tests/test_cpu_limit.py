@@ -22,6 +22,7 @@ class CpuLimitTests(unittest.TestCase):
     def setUp(self):
         self.patch(os.environ, clear=False, values={})
         os.environ.pop(cpu_limit.MARKER, None)
+        os.environ.pop(cpu_limit.LIMITED, None)  # Set when the gate that runs these tests is limited.
         self.affinity = self.mock(os, "sched_getaffinity", return_value=set(range(12)))
         self.set_affinity = self.mock(os, "sched_setaffinity")
         self.nice = self.mock(os, "nice")
@@ -73,6 +74,17 @@ class CpuLimitTests(unittest.TestCase):
         # Child processes do not inherit the marker.
         self.assertNotIn(cpu_limit.MARKER, os.environ)
 
+    def test_should_tell_child_processes_when_limit_is_applied(self):
+        self.restart()
+        self.assertFalse(cpu_limit.is_limited())
+        self.apply()
+        self.assertTrue(cpu_limit.is_limited())
+
+    def test_should_tell_child_processes_when_affinity_is_used(self):
+        self.probe.side_effect = FileNotFoundError("systemd-run")
+        self.apply()
+        self.assertTrue(cpu_limit.is_limited())
+
     def test_should_use_requested_threads_up_to_the_available_ones(self):
         for requested, quota in ((1, "100%"), (9, "900%"), (99, "1200%")):
             with self.subTest(requested=requested):
@@ -118,6 +130,7 @@ class CpuLimitTests(unittest.TestCase):
         self.set_affinity.side_effect = PermissionError("denied")
         output = self.apply()
         self.assertEqual(output, "Warning: no CPU limit, the run may use all 12 threads: denied\n")
+        self.assertFalse(cpu_limit.is_limited())
 
 
 if __name__ == "__main__":

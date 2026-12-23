@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import cpu_limit
 import gate
 
 BUILD_ERRORS = """\
@@ -270,7 +272,7 @@ class GateTests(unittest.TestCase):
             mock.patch.object(gate, "run_gate", lambda on_passed: original(runner, self.root, on_passed)),
             contextlib.redirect_stdout(output),
         ):
-            code = gate.main()
+            code = gate.main([])
         return code, output.getvalue().splitlines()
 
     def test_should_print_one_line_per_step_when_all_pass(self):
@@ -282,12 +284,51 @@ class GateTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertLessEqual(len(lines), 60)
         self.assertEqual("orchestrator tests: FAILED", lines[5])
-        self.assertEqual("... 450 more lines", lines[-1])
+        self.assertEqual("... 451 more lines", lines[-1])
 
     def test_should_report_failure_when_command_does_not_exist(self):
         code, output = gate.run_command(["command-that-does-not-exist"], self.root)
         self.assertNotEqual(0, code)
         self.assertIn("command-that-does-not-exist", output)
+
+    def test_should_limit_cpu_before_any_step(self):
+        output = io.StringIO()
+        with (
+            mock.patch.object(gate, "run_gate", lambda on_passed: gate.GateResult(True, None, print("steps") or "")),
+            contextlib.redirect_stdout(output),
+        ):
+            gate.main(["--cpus", "3"], limit_cpu=lambda cpus: print(f"limit {cpus}"))
+        self.assertEqual(["limit 3", "steps"], output.getvalue().splitlines())
+
+    def test_should_refuse_cpus_below_one(self):
+        for value in ("0", "-1"):
+            with self.subTest(value), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                gate.main(["--cpus", value], limit_cpu=self.fail)
+
+    def limit_calls(self, requested: int | None, environment: dict[str, str]) -> list[str]:
+        """Return what `limit_cpu` does, in order."""
+        calls = []
+        with (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(cpu_limit, "apply", lambda cpus: calls.append(f"apply {cpus}")),
+            mock.patch.object(gate, "stop_build_servers", lambda: calls.append("stop servers")),
+        ):
+            for name in {"CI", cpu_limit.LIMITED} - environment.keys():
+                os.environ.pop(name, None)
+            gate.limit_cpu(requested)
+        return calls
+
+    def test_should_limit_cpu_and_stop_build_servers_when_started_by_hand(self):
+        self.assertEqual(["apply None", "stop servers"], self.limit_calls(None, {}))
+
+    def test_should_keep_limit_of_the_run_when_started_by_an_agent(self):
+        for requested in (None, 12):
+            with self.subTest(requested=requested):
+                self.assertEqual([], self.limit_calls(requested, {cpu_limit.LIMITED: "1"}))
+
+    def test_should_limit_cpu_in_ci_only_when_requested(self):
+        self.assertEqual([], self.limit_calls(None, {"CI": "true"}))
+        self.assertEqual(["apply 2", "stop servers"], self.limit_calls(2, {"CI": "true"}))
 
 
 if __name__ == "__main__":

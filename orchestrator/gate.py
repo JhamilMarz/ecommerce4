@@ -1,8 +1,9 @@
 """Run every check a commit must pass, stopping at the first failure.
 
-Usage: python3 orchestrator/gate.py
+Usage: python3 orchestrator/gate.py [--cpus N]
 """
 
+import argparse
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ from typing import NamedTuple
 
 import checks
 import coverage_check
+import cpu_limit
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 SOLUTION = "Platform.slnx"
@@ -244,8 +246,8 @@ STEPS = (
     ),
 )
 
-# Leaves room for the step lines, so that everything printed fits in MAX_LINES.
-MAX_OUTPUT_LINES = MAX_LINES - len(STEPS) - MAX_RERUN_TESTS
+# Leaves room for the line of the CPU limit and the step lines, so that everything printed fits in MAX_LINES.
+MAX_OUTPUT_LINES = MAX_LINES - 1 - len(STEPS) - MAX_RERUN_TESTS
 
 
 def run_gate(
@@ -283,7 +285,28 @@ def stop_build_servers() -> None:
         pass
 
 
-def main() -> int:
+def limit_cpu(requested: int | None) -> None:
+    """Limit a gate started by hand like a run; one started by an agent already has the limit of its run."""
+    if cpu_limit.is_limited():
+        return
+    # Nobody works at a CI runner, so only an explicit value limits it.
+    if requested is None and os.environ.get("CI"):
+        return
+    cpu_limit.apply(requested)
+    # A compiler server from an earlier build is outside the limit and would be reused.
+    stop_build_servers()
+
+
+def main(arguments: list[str] | None = None, limit_cpu: Callable[[int | None], None] = lambda _: None) -> int:
+    """`limit_cpu` receives the value of `--cpus`; it may start the process again, so it is called before the steps."""
+    parser = argparse.ArgumentParser(description="Run every check a commit must pass.")
+    parser.add_argument(
+        "--cpus", type=int, metavar="N", help="CPU threads the gate may use (default: half of the available ones)"
+    )
+    options = parser.parse_args(arguments)
+    if options.cpus is not None and options.cpus < 1:
+        parser.error("--cpus must be at least 1")
+    limit_cpu(options.cpus)
     result = run_gate(on_passed=lambda step: print(f"{step}: ok", flush=True))
     for test in result.flaky:
         print(f"flaky test, it failed once and then passed: {test}")
@@ -294,4 +317,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(limit_cpu=limit_cpu))
