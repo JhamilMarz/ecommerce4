@@ -4,7 +4,7 @@ title: Outcome of every agent run in the metrics
 epic: changes
 model: sonnet
 commit: feat(orchestrator)
-depends_on: [C-034]
+depends_on: [C-035]
 ---
 ## Goal
 `backlog/metrics.jsonl` has the usage of each agent run but not its result, so the cost of retries and stops cannot be explained from the file. Runs stopped by the plan limit or by the owner are lost completely. Record the outcome of every run, blocked tasks and interrupted runs, as the base of the efficiency report (C-026).
