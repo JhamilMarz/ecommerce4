@@ -20,6 +20,17 @@ class RunProcessTests(unittest.TestCase):
         result = self.run_python("import sys; print(sys.stdin.read().upper())", "prompt ñ")
         self.assertEqual(result, (True, "PROMPT Ñ"))
 
+    def test_should_set_agent_variables_when_environment_has_other_values(self):
+        expected = {
+            "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m",
+            "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
+            "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
+        }
+        code = f"import json, os; print(json.dumps({{name: os.environ.get(name) for name in {list(expected)}}}))"
+        with mock.patch.dict("os.environ", {name: "other" for name in expected}):
+            result = self.run_python(code)
+        self.assertEqual(json.loads(result.output), expected)
+
     def test_should_keep_last_lines_when_process_fails(self):
         result = self.run_python("import sys; [print(f'line {n}') for n in range(100)]; sys.exit(3)")
         self.assertFalse(result.completed)

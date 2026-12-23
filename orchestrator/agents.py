@@ -23,6 +23,15 @@ FOLLOWUP_TYPES = ("defect", "convention", "deferred", "doc-drift", "process")
 FOLLOWUPS_BLOCK = re.compile(r"^[ \t]*```[ \t]*followups[ \t\r]*\n(.*?)^[ \t]*```[ \t\r]*$", re.MULTILINE | re.DOTALL)
 MAX_UNPARSED_LINES = 40
 
+# Set for agent processes only: interactive sessions have long pauses, where the one-hour cache is cheaper.
+AGENT_ENVIRONMENT = {
+    # Writing the one-hour cache costs 1.6 times more, and the requests of an agent are never that far apart.
+    "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m",
+    # Agents use neither; both only make the start context bigger.
+    "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
+    "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
+}
+
 IMPLEMENTER_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "Skill")
 # Edit and Write are not listed: `acceptEdits` allows them, but only inside the repository.
 # Claude Code still denies writes to `.claude/`, and allow rules do not change that: the implementer
@@ -212,8 +221,8 @@ def _execute(command: list[str], prompt: str, directory: Path, timeout: float) -
             process = subprocess.Popen(
                 command,
                 cwd=directory,
-                # Inherited by every dotnet command the agent runs.
-                env=os.environ | DOTNET_ENVIRONMENT,
+                # The .NET values are inherited by every dotnet command the agent runs.
+                env=os.environ | DOTNET_ENVIRONMENT | AGENT_ENVIRONMENT,
                 stdin=stdin,
                 stdout=stdout,
                 stderr=subprocess.STDOUT,

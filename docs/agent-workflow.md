@@ -131,6 +131,9 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 - Reviewer: always `sonnet`, effort `high`, also in a review-only retry.
 - Commands pass the pinned id, never the alias. A new version is a change to `MODEL_IDS`.
 - Caps per agent run: implementer 80 turns and 4 USD, reviewer 25 turns and 1 USD. The USD value is the client's estimate at list price, not the subscription quota.
+- Prompt cache: agents write the five-minute cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`). On a subscription the default is one hour, 1.6 times the price to write; writes were 54 % of the agent cost of E04, and the longest pause between two requests of an agent was 150 s. Review it when a command or a gate run of an agent comes near five minutes: a longer pause loses the cache.
+- Start context: agents run without bundled skills and git instructions (`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`); skills in `.claude/skills/` stay available.
+- These variables (`AGENT_ENVIRONMENT`) are set for agent processes only: interactive sessions have long pauses, so one hour is cheaper there.
 
 ## Operational concerns
 | Concern | How it is handled | Status |
@@ -163,7 +166,7 @@ Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constan
 | Scheduled retry after the plan limit | the owner starts `run.py` again after the reset time | After E04 |
 | Change of the architecture tests | no agent can do it, so a new rule or a bug in one needs the owner. Design: see "Rules task" below | After E04 |
 | Reuse in another project | paths, stack and commands of this project are in the Python code (`OWNER_ONLY`, gate steps, allowed commands). Design: see "Reusable flow" below | After E04 |
-| `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill | After E04 |
+| `/caveman full` in the root `CLAUDE.md` | agent sessions do not have that skill, so it is asked for in interactive sessions only | Done |
 
 ### Designs for after E04
 **Rules task.** The danger is an agent that relaxes a rule to pass its own code, so separate the two instead of asking the owner:

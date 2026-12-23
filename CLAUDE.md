@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repo. Always start with /caveman full.
+Guidance for Claude Code in this repo. In interactive sessions only, always start with /caveman full.
 
 ## What this is
 SaaS **base platform** (auth, authorization, multi-tenancy, menus, audit, errors, i18n, currency) in .NET 10 + PostgreSQL + Keycloak + Docker. Business products (clinic, inventory, …) reuse it. Details: `docs/vision.md`.
