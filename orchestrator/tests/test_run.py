@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ORCHESTRATOR = str(Path(__file__).resolve().parents[1])
 sys.path.insert(0, ORCHESTRATOR)
@@ -49,6 +50,57 @@ REJECTED = '{"approved": false, "reasons": ["src/new.txt: wrong text", "no test"
 NOTED = '{"approved": true, "reasons": [], "notes": ["stale comment"]}'
 NO_FINDINGS = "agent result\n```followups\n[]\n```"
 FOUND = 'done\n```followups\n[{"type": "defect", "text": "broken", "path": "a.py"}]\n```'
+
+
+# A real `run.py` process with a fake agent, gate and reviewer; the one named by `waits_in` runs `CHILD`.
+DRIVER = r"""
+import signal, sys
+from pathlib import Path
+
+orchestrator, root, scratch, waits_in, gate_result, hangup, child, *arguments = sys.argv[1:]
+sys.path.insert(0, orchestrator)
+import agents, gate, run
+
+root = Path(root)
+signal.signal(signal.SIGHUP, getattr(signal, hangup))
+command = [sys.executable, "-c", child, scratch]
+
+
+def agent(task, prompt):
+    (root / "src/partial.txt").write_text("partial")
+    if waits_in == "agent":
+        agents.run_process(command, "", root)
+    return agents.AgentResult(True, "done\n```followups\n[]\n```")
+
+
+def run_gate():
+    if waits_in == "gate":
+        gate.run_in_own_session(command, root)
+    if gate_result == "green":
+        return gate.GateResult(True, None, "")
+    return gate.GateResult(False, "tests", "Failed T.Should_Work")
+
+
+def reviewer(task, prompt):
+    if waits_in == "review":
+        agents.run_process(command, "", root)
+    return agents.AgentResult(True, '{"approved": true, "reasons": []}')
+
+
+sys.exit(run.main(arguments, agent, reviewer, run_gate, root, release=lambda: print("released")))
+"""
+
+# Starts a grandchild that leaves `survived` behind after a while, says `ready` and waits for `go`.
+CHILD = r"""
+import pathlib, subprocess, sys, time
+
+scratch = pathlib.Path(sys.argv[1])
+later = "import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).touch()"
+subprocess.Popen([sys.executable, "-c", later, str(scratch / "survived")])
+(scratch / "ready").touch()
+while scratch.exists() and not (scratch / "go").exists():
+    time.sleep(0.01)
+"""
 
 
 class RunTests(unittest.TestCase):
@@ -928,6 +980,161 @@ class RunTests(unittest.TestCase):
         for value in ("0", "-2"):
             with self.subTest(value), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 run.main(["--cpus", value], root=self.root, limit_cpu=self.fail)
+
+    def start_run(self, waits_in, *arguments, gate_result="green", hangup="SIG_DFL", **streams):
+        """Start `run.py` in a process of its own and return when it waits in the agent, the gate or the review."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        scratch = Path(directory.name)
+        command = [sys.executable, "-c", DRIVER, ORCHESTRATOR, str(self.root), str(scratch)]
+        command += [waits_in, gate_result, hangup, CHILD, *arguments]
+        # Buffered output, as in a shell: what is not flushed is written when Python ends.
+        environment = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
+        process = subprocess.Popen(
+            command, cwd=scratch, env=environment, stdin=subprocess.DEVNULL, start_new_session=True, **streams
+        )
+
+        def end():
+            process.kill()
+            process.wait()
+
+        self.addCleanup(end)
+        deadline = time.monotonic() + 30
+        while not (scratch / "ready").exists():
+            self.assertIsNone(process.poll(), "the run ended early")
+            self.assertLess(time.monotonic(), deadline, "the run did not get there")
+            time.sleep(0.01)
+        return process, scratch
+
+    def hang_up(self, waits_in, *arguments, **options):
+        """Close the terminal of a run while it waits; return its exit code and scratch directory."""
+        terminal, side = os.openpty()
+        try:
+            process, scratch = self.start_run(waits_in, *arguments, stdout=side, stderr=side, **options)
+        finally:
+            os.close(side)
+            os.close(terminal)
+        process.send_signal(signal.SIGHUP)
+        if options.get("hangup") == "SIG_IGN":
+            (scratch / "go").touch()
+        return process.wait(30), scratch
+
+    def test_should_undo_attempt_and_end_child_processes_when_terminal_closes(self):
+        self.format_index()
+        scratches = []
+        for waits_in in ("agent", "gate", "review"):
+            with self.subTest(waits_in):
+                code, scratch = self.hang_up(waits_in)
+                scratches.append(scratch)
+                self.assertEqual(code, 130)
+                self.assertEqual(self.statuses(), ["todo", "todo"])
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertFalse((self.root / "src/partial.txt").exists())
+        time.sleep(2.5)
+        self.assertEqual([(scratch / "survived").exists() for scratch in scratches], [False] * 3)
+
+    def test_should_keep_changes_when_terminal_closes_during_resume(self):
+        self.block()
+        report = self.report()
+        code, _ = self.hang_up("gate", "--resume", "X-1")
+        self.assertEqual(code, 130)
+        self.assertEqual(self.statuses(), ["blocked", "todo"])
+        self.assertEqual(self.report(), report)
+        self.assertTrue((self.root / "src/new.txt").exists())
+
+    def test_should_go_on_when_terminal_closes_and_hangup_is_ignored(self):
+        code, _ = self.hang_up("agent", "--once", hangup="SIG_IGN")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+
+    def test_should_end_task_as_usual_when_reader_of_output_is_gone(self):
+        self.format_index()
+        start = self.git("rev-parse", "HEAD").strip()
+        for gate_result, expected, status in (("green", 0, "done"), ("red", 1, "blocked")):
+            with self.subTest(gate_result):
+                self.git("reset", "-q", "--hard", start)
+                process, scratch = self.start_run(
+                    "agent", gate_result=gate_result, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                )
+                process.stdout.close()
+                process.send_signal(signal.SIGINT)
+                (scratch / "go").touch()
+                self.assertEqual(process.wait(30), expected)
+                self.assertEqual(self.statuses(), [status, "todo"])
+        self.assertIn("- Step: gate: tests\n", self.report())
+
+    def test_should_prepare_once_with_lock_before_first_agent_or_gate(self):
+        events = []
+
+        def prepare():
+            with (self.root / ".git" / run.LOCK_NAME).open("a+", encoding="ascii") as file:
+                self.assertFalse(run._try_lock(file), "prepare ran without the lock")
+            events.append("prepare")
+
+        def act(name):
+            def action():
+                events.append("agent")
+                self.write(name, "new")
+
+            return action
+
+        def green():
+            events.append("gate")
+            return GREEN
+
+        self.run_main([act("src/a.txt"), act("src/b.txt")], [green] * 2, [APPROVED] * 2, [], prepare=prepare)
+        self.assertEqual(events, ["prepare", "agent", "gate", "agent", "gate"])
+
+    def test_should_prepare_before_gate_of_resume_and_approval(self):
+        events = []
+
+        def green():
+            events.append("gate")
+            return GREEN
+
+        def prepare():
+            events.append("prepare")
+
+        self.block()
+        self.resume(gates=[green], reviews=[APPROVED], prepare=prepare)
+        self.assertEqual(events, ["prepare", "gate"])
+
+        events.clear()
+        self.write("backlog/X-2.md", TASK.format(id="X-2").replace("- src/**", "- .claude/**"))
+        self.commit()
+        self.run_main([self.edit("backlog/proposal/a.md")], [GREEN], [APPROVED])
+        self.run_main(gates=[green], arguments=["--approve", "X-2"], confirm=lambda _: True, prepare=prepare)
+        self.assertEqual(events, ["prepare", "gate"])
+
+    def test_should_not_prepare_when_dry_run_stop_or_refused_run(self):
+        second = []
+
+        def act():
+            self.write("src/new.txt", "new")
+            second.append(self.run_main(prepare=lambda: self.fail("a refused run prepared")))
+
+        self.run_main(arguments=["--dry-run"], prepare=self.fail)
+        with contextlib.redirect_stdout(io.StringIO()):
+            run.main(["--stop"], root=self.root, prepare=self.fail)
+        self.run_main([act], [GREEN], [APPROVED])
+        self.assertEqual(second[0][0], 1)
+
+    def test_should_run_task_when_shutdown_of_build_servers_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dotnet = Path(directory) / "dotnet"
+            dotnet.write_text(f"#!/bin/sh\ntouch '{directory}/called'\nexit 1\n", encoding="utf-8")
+            dotnet.chmod(0o755)
+            path = f"{directory}{os.pathsep}{os.environ['PATH']}"
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                code, _ = self.run_main([self.edit()], [GREEN], [APPROVED], prepare=gate.stop_build_servers)
+            self.assertTrue((Path(directory) / "called").exists())
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(), ["done", "todo"])
+
+    def test_should_ignore_shutdown_of_build_servers_that_cannot_run_or_hangs(self):
+        for error in (OSError("missing"), subprocess.TimeoutExpired("dotnet", 60)):
+            with self.subTest(error), mock.patch.object(gate.subprocess, "run", side_effect=error):
+                gate.stop_build_servers()
 
     def test_should_leave_command_in_group_of_caller_only_when_gate_runs_by_hand(self):
         command = [sys.executable, "-c", "import os; print(os.getpgrp())"]

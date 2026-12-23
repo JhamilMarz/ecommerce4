@@ -83,6 +83,8 @@ def _candidate_files(root: Path) -> list[str]:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             check=True,
+            # A Ctrl+C that only asks `run.py` to stop later must not kill git: the walk below has ignored files.
+            start_new_session=True,
         )
         return sorted({name for name in process.stdout.decode("utf-8", "replace").split("\0") if name})
     except (OSError, subprocess.CalledProcessError):

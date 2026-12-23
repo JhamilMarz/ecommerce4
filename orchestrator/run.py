@@ -89,6 +89,46 @@ class StopNow(BaseException):
     """The owner stopped the run at once; not an `Exception`, so that no handler on the way swallows it."""
 
 
+class _Output:
+    """A stream whose reader may be gone (a closed pipe or terminal); what is written to it is then dropped."""
+
+    def __init__(self, stream: IO[str]) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError:
+            self._discard()
+            return len(text)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError:
+            self._discard()
+
+    def _discard(self) -> None:
+        # What is still buffered must go somewhere, or the flush at the end of Python changes the exit code to 120.
+        with contextlib.suppress(OSError, ValueError), open(os.devnull, "wb") as devnull:
+            os.dup2(devnull.fileno(), self._stream.fileno())
+
+
+@contextlib.contextmanager
+def _output_may_close() -> Iterator[None]:
+    """No write to stdout or stderr raises, so a commit or an undo never depends on who reads them."""
+    output, errors = _Output(sys.stdout), _Output(sys.stderr)
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        try:
+            yield
+        finally:
+            output.flush()
+            errors.flush()
+
+
 def _announce(message: str) -> None:
     # A signal can arrive while the run prints, and a second write would raise inside the first one.
     with contextlib.suppress(OSError, RuntimeError):
@@ -698,6 +738,9 @@ def _locked(root: Path) -> Iterator[None]:
 @contextlib.contextmanager
 def _signals(stop: Stop, ctrl_c: Callable[..., None]) -> Iterator[None]:
     handlers = {signal.SIGINT: ctrl_c, signal.SIGUSR1: stop.after_current_task, signal.SIGTERM: stop.at_once}
+    # Sent when the terminal closes; `nohup` ignores it to let the run go on, which stays so.
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        handlers[signal.SIGHUP] = stop.at_once
     previous = {number: signal.signal(number, handler) for number, handler in handlers.items()}
     try:
         yield
@@ -730,6 +773,7 @@ def _run_gate() -> GateResult:
     return gate.run_gate(gate.run_in_own_session)
 
 
+@_output_may_close()
 def main(
     arguments: list[str] | None = None,
     agent: Agent = agents.run_implementer,
@@ -739,9 +783,11 @@ def main(
     confirm: Callable[[str], bool] = _confirm,
     release: Callable[[], None] = lambda: None,
     limit_cpu: Callable[[int | None], None] = lambda _: None,
+    prepare: Callable[[], None] = lambda: None,
 ) -> int:
-    """`release` frees what a run leaves behind; it is called only by the run that holds the lock.
+    """`prepare` and `release` run before the first agent or gate and at the end, only in the run that holds the lock.
 
+    `release` frees what a run leaves behind.
     `limit_cpu` receives the value of `--cpus`; it may start the process again, so it is called before anything else.
     """
     parser = argparse.ArgumentParser(description="Run backlog tasks with agents, one at a time.")
@@ -780,6 +826,7 @@ def main(
         # The handlers come first: whoever reads the process id from the lock may signal it right away.
         with _signals(stop, ctrl_c), _locked(root):
             try:
+                prepare()
                 agent, reviewer, run_gate, confirm = map(stop.interruptible, (agent, reviewer, run_gate, confirm))
                 if options.approve:
                     return approve(options.approve, run_gate, root, confirm)
@@ -798,5 +845,7 @@ def main(
 
 
 if __name__ == "__main__":
-    # The compiler server outlives the run; free its memory once no task builds anymore.
-    sys.exit(main(release=gate.stop_build_servers, limit_cpu=cpu_limit.apply))
+    # The compiler server outlives what started it. One from before the run is outside its CPU limit and would be
+    # reused, so it is stopped first; the one of the run only costs memory once no task builds anymore.
+    servers = gate.stop_build_servers
+    sys.exit(main(prepare=servers, release=servers, limit_cpu=cpu_limit.apply))

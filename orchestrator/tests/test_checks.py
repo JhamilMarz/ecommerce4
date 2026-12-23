@@ -1,9 +1,11 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -131,6 +133,14 @@ class SecretTests(ChecksTestCase):
         self.write("new.txt", PRIVATE_KEY)
         self.assertEqual([".gitignore", "new.txt"], checks._candidate_files(self.root))
         self.assertEqual(["new.txt:1: private key header"], self.scan())
+
+    def test_should_run_git_in_its_own_session_when_listing_files(self):
+        # A fake git that answers with one "file name": whether it leads a session.
+        fake = self.root / "git"
+        fake.write_text(f"#!{sys.executable}\nimport os\nprint(os.getsid(0) == os.getpid(), end='')\n", encoding="utf-8")
+        fake.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}"}):
+            self.assertEqual(["True"], checks._candidate_files(self.root))
 
     def test_should_ignore_empty_values_and_placeholders(self):
         for text in (

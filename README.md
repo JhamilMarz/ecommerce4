@@ -75,8 +75,9 @@ python3 orchestrator/run.py --stop --now    # stop at once and undo the current 
 
 - Ctrl+C on a run works like `--stop`; a second Ctrl+C works like `--stop --now`. An immediate stop exits with code 130, the task is `todo` again and a plain `run.py` continues later. During `--resume` it keeps the changes and the task stays `blocked`; a commit in progress is finished first.
 - `--approve` handles one task, so the first Ctrl+C stops it at once; the task still needs approval.
+- Closing the terminal stops the run like `--stop --now`. To let it go on, start it with `nohup`.
 - Only one run at a time per repository.
-- A run, `--resume` and `--approve` limit their CPU (agents, their commands and the gate; not the containers), so you can keep working. The first output line says the limit and how it is applied.
+- A run, `--resume` and `--approve` limit their CPU (agents, their commands and the gate; not the containers), so you can keep working. The first output line says the limit and how it is applied. They first shut down the .NET build servers; a build you start by hand during a run can still leave a compiler server outside the limit, which the run then reuses.
 
 - `run.py` needs a clean git tree (except with `--dry-run`). It runs `claude` itself, so it consumes tokens; no need to open Claude Code.
 - It edits code and commits on `main`, never pushes.
