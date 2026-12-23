@@ -7,7 +7,8 @@ namespace Platform.Host.Tests.EndToEnd;
 
 /// <summary>Tenant lifecycle against a real Keycloak and PostgreSQL. Slow: the gate skips <c>Category=E2E</c>.</summary>
 [Trait("Category", "E2E")]
-public sealed class TenantLifecycleTests(RealPlatform platform) : IClassFixture<RealPlatform>
+[Collection(RealPlatformGroup.Name)]
+public sealed class TenantLifecycleTests(RealPlatform platform)
 {
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
