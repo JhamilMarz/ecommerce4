@@ -1,5 +1,5 @@
-using System.Text.RegularExpressions;
 using Platform.MultiTenancy;
+using Platform.SharedKernel;
 
 namespace Platform.Modules.Tenants.Domain;
 
@@ -7,12 +7,12 @@ namespace Platform.Modules.Tenants.Domain;
 /// A tenant of the platform. A broken rule is a bug and throws <see cref="ArgumentException"/>: validators reject
 /// bad input before it gets here.
 /// </summary>
-internal sealed partial class Tenant
+internal sealed class Tenant
 {
     public const int KeyMaxLength = 30;
     public const int NameMaxLength = 200;
     public const int LocaleMaxLength = 35;
-    public const int TimeZoneMaxLength = 64;
+    public const int TimeZoneMaxLength = TimeZones.MaxLength;
     public const int CurrencyLength = 3;
     public const string DefaultReferenceCurrency = "USD";
 
@@ -41,26 +41,16 @@ internal sealed partial class Tenant
 
     public DateTimeOffset CreatedAt { get; private set; }
 
-    /// <summary>True for the languages of ADR-0008.</summary>
-    public static bool IsSupportedLocale(string? locale) => locale is "es" or "en";
-
     /// <summary>
-    /// True for a name without control characters; PostgreSQL text cannot even hold the null character. Length and
-    /// emptiness are separate rules.
+    /// True for a name without control characters (PostgreSQL text cannot even hold the null character) and without
+    /// markup characters: it goes to Keycloak, which puts it in pages and emails. Length and emptiness are separate
+    /// rules.
     /// </summary>
-    public static bool HasNoControlCharacters(string name) => !name.Any(char.IsControl);
+    public static bool HasOnlyAllowedCharacters(string name) =>
+        !name.Any(static c => char.IsControl(c) || c is '<' or '>' or '&');
 
-    /// <summary>
-    /// True for an IANA time zone id, written exactly as in the time zone data of the server. The pseudo zones that
-    /// some servers have there (<c>localtime</c>, <c>posix/...</c>) are not IANA ids.
-    /// </summary>
-    public static bool IsValidTimeZone(string? timeZone) =>
-        timeZone is { Length: <= TimeZoneMaxLength }
-        && TimeZonePattern().IsMatch(timeZone)
-        && !IsPseudoTimeZone(timeZone)
-        && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var found)
-        && found.HasIanaId
-        && found.Id == timeZone;
+    /// <summary>See <see cref="TimeZones.IsValidId"/>.</summary>
+    public static bool IsValidTimeZone(string? timeZone) => TimeZones.IsValidId(timeZone);
 
     /// <summary>True for three capital letters, the format of ISO 4217; the catalog is not checked.</summary>
     public static bool IsValidCurrency(string? currency) =>
@@ -89,7 +79,7 @@ internal sealed partial class Tenant
 
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Require(name.Length <= NameMaxLength, "The tenant name is too long.", nameof(name));
-        Require(HasNoControlCharacters(name), "The tenant name has control characters.", nameof(name));
+        Require(HasOnlyAllowedCharacters(name), "The tenant name has characters that are not allowed.", nameof(name));
 
         var tenant = new Tenant
         {
@@ -110,7 +100,7 @@ internal sealed partial class Tenant
     /// <summary>Replaces all settings; nothing changes when one of them is invalid.</summary>
     public void ChangeSettings(string locale, string timeZone, string localCurrency, string referenceCurrency)
     {
-        Require(IsSupportedLocale(locale), "The locale is not supported.", nameof(locale));
+        Require(Locales.IsSupported(locale), "The locale is not supported.", nameof(locale));
         Require(IsValidTimeZone(timeZone), "The time zone must be an IANA id.", nameof(timeZone));
         Require(IsValidCurrency(localCurrency), "The currency must be an ISO 4217 code.", nameof(localCurrency));
         Require(IsValidCurrency(referenceCurrency), "The currency must be an ISO 4217 code.", nameof(referenceCurrency));
@@ -128,13 +118,4 @@ internal sealed partial class Tenant
             throw new ArgumentException(message, parameter);
         }
     }
-
-    private static bool IsPseudoTimeZone(string timeZone) =>
-        timeZone is "localtime" or "posixrules"
-        || timeZone.StartsWith("posix/", StringComparison.Ordinal)
-        || timeZone.StartsWith("right/", StringComparison.Ordinal);
-
-    // .NET looks an id up as a file path, so it also finds "America//La_Paz".
-    [GeneratedRegex(@"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex TimeZonePattern();
 }

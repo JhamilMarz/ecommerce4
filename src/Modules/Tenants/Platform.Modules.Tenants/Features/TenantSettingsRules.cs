@@ -1,5 +1,6 @@
 using FluentValidation;
 using Platform.Modules.Tenants.Domain;
+using Platform.SharedKernel;
 using Platform.SharedKernel.Results;
 
 namespace Platform.Modules.Tenants.Features;
@@ -12,11 +13,11 @@ internal static class TenantSettingsRules
 {
     public static IRuleBuilderOptions<T, string> RequiredLocale<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty()
-            .Must(Tenant.IsSupportedLocale).WithErrorCode(ValidationErrorCodes.Invalid);
+            .Must(Locales.IsSupported).WithErrorCode(ValidationErrorCodes.Invalid);
 
     public static IRuleBuilderOptions<T, string> RequiredTimeZone<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty()
-            .Must(Tenant.IsValidTimeZone).WithErrorCode(ValidationErrorCodes.Invalid);
+            .Must(TimeZones.IsValidId).WithErrorCode(ValidationErrorCodes.Invalid);
 
     public static IRuleBuilderOptions<T, string> RequiredCurrency<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty().CurrencyFormat();

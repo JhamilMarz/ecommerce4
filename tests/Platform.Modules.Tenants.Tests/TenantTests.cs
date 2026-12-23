@@ -67,6 +67,13 @@ public sealed class TenantTests
     public void Create_ControlCharacterInName_Throws(string name) =>
         Assert.Throws<ArgumentException>(() => Create(name: name));
 
+    [Theory]
+    [InlineData("<Acme")]
+    [InlineData("Acme>")]
+    [InlineData("Acme & Co")]
+    public void Create_MarkupCharacterInName_Throws(string name) =>
+        Assert.Throws<ArgumentException>(() => Create(name: name));
+
     [Fact]
     public void ChangeSettings_ValidValues_ReplacesThem()
     {

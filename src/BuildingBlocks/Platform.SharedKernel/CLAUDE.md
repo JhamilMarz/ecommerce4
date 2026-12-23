@@ -8,6 +8,7 @@ Namespaces: `Platform.SharedKernel`, `Platform.SharedKernel.Results`.
 - `Result` / `Result<T>`: `Success()`, `Success(value)`, `Failure(error)`, `Failure<T>(error)`; `IsSuccess`, `IsFailure`, `Error`, `Value` (throws on failure). Implicit from `T` and from `Error`.
 - `Error` (record): factories `Validation`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `BusinessRule`; properties `Code`, `Description`, `Type`.
 - `ErrorType`, `ValidationError(errors)` (field → codes), `GeneralErrorCodes`, `ValidationErrorCodes`, `IFailureFactory<TSelf>`.
+- `Locales.IsSupported(locale)` (`es`, `en`), `TimeZones.IsValidId(id)` (IANA id), `TimeZones.MaxLength`.
 - `Money` (record struct): `new Money(10.5m, "USD")`; `+ - *`, `Add`, `Subtract`, `Multiply`, comparisons, `Round(decimals)`.
 
 ```csharp

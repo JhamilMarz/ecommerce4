@@ -206,6 +206,10 @@ public sealed class InviteUserEndpointTests(PlatformApi api) : IClassFixture<Pla
                 data.Add(name, "Ana>", ValidationErrorCodes.InvalidFormat);
                 data.Add(name, "Ana & Co", ValidationErrorCodes.InvalidFormat);
                 data.Add(name, "acme.test/Ana", ValidationErrorCodes.InvalidFormat);
+                foreach (var disguise in "\u200B\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069")
+                {
+                    data.Add(name, $"An{disguise}a", ValidationErrorCodes.InvalidFormat);
+                }
             }
 
             return data;
@@ -242,6 +246,20 @@ public sealed class InviteUserEndpointTests(PlatformApi api) : IClassFixture<Pla
         using var client = CreateInviterClient();
         var body = Body($"unusual-{field}@acme.test");
         body[field] = value;
+
+        using var response = await PostAsync(client, body);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("zwnj", "An\u200Ca")]
+    [InlineData("zwj", "An\u200Da")]
+    public async Task Should_CreateTheUser_When_NameHasAZeroWidthJoiner(string id, string value)
+    {
+        using var client = CreateInviterClient();
+        var body = Body($"joiner-{id}@acme.test");
+        body["firstName"] = value;
 
         using var response = await PostAsync(client, body);
 

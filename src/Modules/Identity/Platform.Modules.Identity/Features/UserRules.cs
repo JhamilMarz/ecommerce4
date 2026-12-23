@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text.RegularExpressions;
 using FluentValidation;
+using Platform.SharedKernel;
 using Platform.SharedKernel.Results;
 
 namespace Platform.Modules.Identity.Features;
@@ -14,11 +15,13 @@ internal static partial class UserRules
 {
     private const int EmailMaxLength = 254;
     private const int NameMaxLength = 255;
-    private const int TimeZoneMaxLength = 64;
 
-    // Besides control characters. Names go into emails and pages, and Keycloak rejects all of these.
-    private static readonly SearchValues<char> _prohibitedInNames =
-        SearchValues.Create("<>&\"!#$%()*/;=?[\\]^{|}~§\u2028\u2029");
+    // Besides control characters. Names go into emails and pages, and Keycloak rejects the first line. The second one
+    // can disguise a name: zero-width space and bidirectional embeddings, overrides and isolates. The zero-width
+    // joiners (U+200C, U+200D) stay: some languages need them.
+    private static readonly SearchValues<char> _prohibitedInNames = SearchValues.Create(
+        "<>&\"!#$%()*/;=?[\\]^{|}~§\u2028\u2029"
+        + "\u200B\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069");
 
     public static IRuleBuilderOptions<T, string> RequiredEmail<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty()
@@ -33,26 +36,14 @@ internal static partial class UserRules
     /// <summary>The languages of ADR-0008.</summary>
     public static IRuleBuilderOptions<T, string> RequiredLocale<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty()
-            .Must(static locale => locale is "es" or "en").WithErrorCode(ValidationErrorCodes.Invalid);
+            .Must(Locales.IsSupported).WithErrorCode(ValidationErrorCodes.Invalid);
 
     public static IRuleBuilderOptions<T, string> RequiredTimeZone<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty()
-            .Must(IsValidTimeZone).WithErrorCode(ValidationErrorCodes.Invalid);
+            .Must(TimeZones.IsValidId).WithErrorCode(ValidationErrorCodes.Invalid);
 
     private static bool IsValidPersonName(string name) =>
         !name.Any(char.IsControl) && !name.AsSpan().ContainsAny(_prohibitedInNames);
-
-    // Same rule as the settings of a tenant: an IANA id, written exactly as in the time zone data of the server,
-    // without the pseudo zones that some servers have there.
-    private static bool IsValidTimeZone(string timeZone) =>
-        timeZone.Length <= TimeZoneMaxLength
-        && TimeZonePattern().IsMatch(timeZone)
-        && timeZone is not ("localtime" or "posixrules")
-        && !timeZone.StartsWith("posix/", StringComparison.Ordinal)
-        && !timeZone.StartsWith("right/", StringComparison.Ordinal)
-        && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var found)
-        && found.HasIanaId
-        && found.Id == timeZone;
 
     // The email is the username too, so only ASCII and few signs. A domain needs a dot.
     [GeneratedRegex(
@@ -60,8 +51,4 @@ internal static partial class UserRules
             + @"@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex EmailPattern();
-
-    // .NET looks an id up as a file path, so it also finds "America//La_Paz".
-    [GeneratedRegex(@"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex TimeZonePattern();
 }
