@@ -12,11 +12,12 @@ namespace Platform.Testing;
 public sealed record KeycloakTokens(string AccessToken, string RefreshToken);
 
 /// <summary>
-/// One Keycloak container with the realm <c>platform</c> of deploy/keycloak, imported at startup. Slow (about a
+/// One Keycloak container with the realm <c>platform</c> of deploy/keycloak, imported at startup, and one Mailpit
+/// container that receives its emails. Slow (about a
 /// minute): use it only in tests tagged <c>[Trait("Category", "E2E")]</c>. Register it with
 /// <c>[assembly: AssemblyFixture(typeof(KeycloakFixture))]</c> or as a class fixture.
 /// </summary>
-public sealed class KeycloakFixture : IAsyncLifetime
+public sealed partial class KeycloakFixture : IAsyncLifetime
 {
     /// <summary>Must match the keycloak service of deploy/docker-compose.yml.</summary>
     public const string Image = "quay.io/keycloak/keycloak:26.8.2";
@@ -66,12 +67,17 @@ public sealed class KeycloakFixture : IAsyncLifetime
     /// <summary>Issuer and authority of the tokens of the realm.</summary>
     public Uri Authority => new(BaseAddress, $"realms/{Realm}");
 
-    /// <summary>Starts the container and waits until the realm is imported. xUnit calls it before the first test.</summary>
+    /// <summary>Starts the containers and waits until the realm is imported. xUnit calls it before the first test.</summary>
     public async ValueTask InitializeAsync()
     {
         try
         {
+            var network = await StartMailpitAsync();
             var builder = new ContainerBuilder(Image)
+                .WithNetwork(network)
+                .WithEnvironment("KEYCLOAK_SMTP_HOST", MailpitHost)
+                .WithEnvironment("KEYCLOAK_SMTP_PORT", SmtpPort.ToString(CultureInfo.InvariantCulture))
+                .WithEnvironment("KEYCLOAK_SMTP_FROM", SenderAddress)
                 .WithCommand("start-dev", "--import-realm")
                 .WithEnvironment("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
                 .WithEnvironment("KC_BOOTSTRAP_ADMIN_PASSWORD", AdminPassword)
@@ -98,7 +104,7 @@ public sealed class KeycloakFixture : IAsyncLifetime
         {
             // Failing, not skipping: a green run must mean that the end-to-end tests ran.
             throw new InvalidOperationException(
-                $"Docker is required to run these tests. Could not start the {Image} container: {exception.Message}",
+                $"Docker is required to run these tests. Could not start {MailpitImage} and {Image}: {exception.Message}",
                 exception);
         }
     }
@@ -177,7 +183,7 @@ public sealed class KeycloakFixture : IAsyncLifetime
             },
             cancellationToken);
 
-    /// <summary>Removes the container. xUnit calls it after the last test.</summary>
+    /// <summary>Removes the containers and their network. xUnit calls it after the last test.</summary>
     public async ValueTask DisposeAsync()
     {
         _http.Dispose();
@@ -186,6 +192,8 @@ public sealed class KeycloakFixture : IAsyncLifetime
             await _container.DisposeAsync();
             _container = null;
         }
+
+        await DisposeMailpitAsync();
     }
 
     private static string NewCredential() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24));

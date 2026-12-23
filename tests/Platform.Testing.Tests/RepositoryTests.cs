@@ -22,6 +22,14 @@ public sealed class RepositoryTests
     }
 
     [Fact]
+    public void MailpitImage_Matches_DockerCompose()
+    {
+        var compose = File.ReadLines(Path.Combine(_root, "deploy", "docker-compose.yml"));
+
+        Assert.Contains($"image: {KeycloakFixture.MailpitImage}", compose.Select(line => line.Trim()));
+    }
+
+    [Fact]
     public void ProductionProjects_DoNotReference_PlatformTesting()
     {
         var projects = _productionFolders

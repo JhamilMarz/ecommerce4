@@ -10,6 +10,11 @@
   "internationalizationEnabled": true,
   "supportedLocales": ["en", "es"],
   "defaultLocale": "en",
+  "smtpServer": {
+    "host": "${KEYCLOAK_SMTP_HOST}",
+    "port": "${KEYCLOAK_SMTP_PORT}",
+    "from": "${KEYCLOAK_SMTP_FROM}"
+  },
   "roles": {
     "realm": [
       { "name": "platform-admin", "description": "Platform superadmin: no organization, all tenants." }

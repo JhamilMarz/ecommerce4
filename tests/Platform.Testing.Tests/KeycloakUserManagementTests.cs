@@ -55,6 +55,28 @@ public sealed class KeycloakUserManagementTests(KeycloakFixture keycloak)
     }
 
     [Fact]
+    public async Task Should_EmailInSpanish_When_ProvisionerRequestsActionsForSpanishUser()
+    {
+        var recipient = $"member@{_key}.test";
+        using var provisioner = await CreateProvisionerAsync();
+        var id = await provisioner.CreateUserAsync(_key, _credential, new() { ["locale"] = ["es"] });
+
+        string[] actions = ["UPDATE_PASSWORD", "VERIFY_EMAIL"];
+        using var response = await provisioner.PutAsJsonAsync(
+            Path($"users/{id}/execute-actions-email"),
+            actions,
+            Cancellation);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var email = Assert.Single(await keycloak.GetEmailsAsync(recipient, Cancellation));
+        Assert.Equal(KeycloakFixture.SenderAddress, email.From);
+        Assert.Equal([recipient], email.To);
+        // Subject of the Spanish theme of Keycloak; the English one is "Update Your Account".
+        Assert.Equal("Actualiza tu cuenta", email.Subject);
+        Assert.Contains($"/realms/{KeycloakFixture.Realm}/login-actions/action-token", email.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Should_Forbid_When_ProvisionerActsOnSuperadmin()
     {
         var superadmin = await GetSuperadminIdAsync();

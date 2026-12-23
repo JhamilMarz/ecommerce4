@@ -19,7 +19,7 @@ The gate needs a running Docker daemon: integration tests start their own Postgr
     ```bash
     cp deploy/.env.example deploy/.env
     ```
-2. Start PostgreSQL (`localhost:5432`) and Keycloak (<http://localhost:8080>):
+2. Start PostgreSQL (`localhost:5432`), Keycloak (<http://localhost:8080>) and Mailpit (<http://localhost:8025>, the mailbox with every email Keycloak sends; nothing leaves the machine):
     ```bash
     docker compose -f deploy/docker-compose.yml up -d
     ```
