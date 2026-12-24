@@ -21,11 +21,13 @@ internal sealed partial class SuspendTenantHandler(
     {
         // One status change per tenant at a time: else Keycloak and the stored status can diverge.
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var tenant = await db.LockTenantAsync(command.Id, cancellationToken);
-        if (tenant is null)
+        var locked = await db.LockTenantAsync(command.Id, cancellationToken);
+        if (locked.IsFailure)
         {
-            return TenantsErrors.NotFound;
+            return locked.Error;
         }
+
+        var tenant = locked.Value;
 
         // Keycloak first, and even when the status is already set: repeating the request repairs a partial failure.
         await organizations.SetEnabledAsync(tenant.Id, false, cancellationToken);

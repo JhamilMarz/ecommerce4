@@ -78,6 +78,23 @@ public sealed class SuspendAndActivateTenantEndpointTests(PlatformApi api) : ICl
         Assert.Equal(status, await StatusAsync(id));
     }
 
+    [Fact]
+    public async Task Should_ReturnBusy_When_TheTenantStaysLocked()
+    {
+        using var client = api.CreatePlatformAdminClient();
+        var id = await CreateAsync(client, "busy");
+        await using var connection = await api.Database.OpenConnectionAsync(Cancellation);
+        await using var transaction = await connection.BeginTransactionAsync(Cancellation);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM tenants.tenants WHERE id = $1 FOR UPDATE";
+        command.Parameters.AddWithValue(id);
+        await command.ExecuteNonQueryAsync(Cancellation);
+
+        using var response = await PostAsync(client, id, "suspend");
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "TENANT.BUSY");
+    }
+
     [Theory]
     [InlineData("suspend")]
     [InlineData("activate")]

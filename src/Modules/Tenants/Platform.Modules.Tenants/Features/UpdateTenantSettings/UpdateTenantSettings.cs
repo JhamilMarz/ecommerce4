@@ -1,6 +1,5 @@
 using FluentValidation;
 using Mediator;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Platform.Auth;
 using Platform.Modules.Tenants.Domain;
@@ -48,14 +47,18 @@ internal sealed partial class UpdateTenantSettingsHandler(
             return TenantsErrors.NotFound;
         }
 
-        var tenant = await db.Tenants.SingleOrDefaultAsync(tenant => tenant.Id == tenantId, cancellationToken);
-        if (tenant is null)
+        // Same row lock as a status change: a long one answers TENANT.BUSY, not a command timeout.
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var locked = await db.LockTenantAsync(tenantId, cancellationToken);
+        if (locked.IsFailure)
         {
-            return TenantsErrors.NotFound;
+            return locked.Error;
         }
 
+        var tenant = locked.Value;
         tenant.ChangeSettings(command.Locale, command.TimeZone, command.LocalCurrency, command.ReferenceCurrency);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         LogUpdated(logger, tenant.Id);
         return Result.Success();
