@@ -207,6 +207,88 @@ public sealed class ExceptionHandlingTests
     }
 
     [Fact]
+    public async Task Should_RecordNothing_When_ClientAbortsAfterResponseStarted()
+    {
+        using var logs = new CapturingLoggerProvider();
+        var errorLog = new ListErrorLog();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await TestApp.StartAsync(
+            endpoints => endpoints.MapGet("/stream", async (HttpContext context) =>
+            {
+                await context.Response.WriteAsync("partial", context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                await Task.Delay(Timeout.Infinite, context.RequestAborted);
+            }),
+            logs: logs,
+            configure: builder => builder.Services.AddSingleton<IErrorLog>(errorLog),
+            outer: async (context, next) =>
+            {
+                try
+                {
+                    await next(context);
+                }
+                finally
+                {
+                    finished.SetResult();
+                }
+            },
+            kestrel: true);
+
+        // No draining: disposing the unread response closes the connection at once.
+        using var handler = new SocketsHttpHandler { MaxResponseDrainSize = 0 };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri(app.Urls.First()) };
+
+        using (var response = await client.GetAsync(
+            Relative("/stream"),
+            HttpCompletionOption.ResponseHeadersRead,
+            TestContext.Current.CancellationToken))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(errorLog.Errors);
+        Assert.DoesNotContain(logs.Entries, e => e.Level >= LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task Should_RecordNothing_When_RequestIsRejectedAfterResponseStarted()
+    {
+        using var logs = new CapturingLoggerProvider();
+        var errorLog = new ListErrorLog();
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await TestApp.StartAsync(
+            endpoints => endpoints.MapGet("/stream", async (HttpContext context) =>
+            {
+                await context.Response.WriteAsync("partial", context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                await received.Task;
+                throw new BadHttpRequestException(Secret, StatusCodes.Status413PayloadTooLarge);
+            }),
+            logs: logs,
+            configure: builder => builder.Services.AddSingleton<IErrorLog>(errorLog),
+            kestrel: true);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+
+        using var response = await client.GetAsync(
+            Relative("/stream"),
+            HttpCompletionOption.ResponseHeadersRead,
+            TestContext.Current.CancellationToken);
+        received.SetResult();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await Assert.ThrowsAnyAsync<HttpRequestException>(
+            () => response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        await app.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(errorLog.Errors);
+        Assert.DoesNotContain(logs.Entries, e => e.Level >= LogLevel.Error);
+        Assert.DoesNotContain(logs.Entries, e => e.Message.Contains(Secret, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Should_LogInnerExceptionTypes_When_ExceptionIsAggregate()
     {
         using var logs = new CapturingLoggerProvider();

@@ -34,7 +34,7 @@ Decision: [ADR-0006](adr/0006-error-handling.md).
 
 **After the response started** (headers sent, e.g. an endpoint streams and then throws) there is no Problem Details body and no `GENERAL.UNEXPECTED`: the status stays the one already sent and the connection is aborted, so the client sees a broken body. The exception is logged and stored in the error log as any unexpected one, and never reaches the framework or the server, which would log its message. Client aborts and requests rejected by the framework (4xx) are not recorded. Pinned by `ExceptionHandlingTests`. Buffering responses is not done.
 
-**Logs** of an unhandled exception have its type, the types of its inner exceptions, stack trace, method, route pattern and trace id; never a message.
+**Logs** of an unhandled exception have its type, the types of its inner exceptions (at most 10 in total, nearest first; the rest are omitted), stack trace, method, route pattern and trace id; never a message.
 
 ## Code naming
 `<MODULE>.<ERROR>` upper snake case, defined once in `Domain/<Module>Errors.cs`:
