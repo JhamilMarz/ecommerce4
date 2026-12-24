@@ -62,7 +62,7 @@ public sealed partial class KeycloakFixture
         var network = new NetworkBuilder();
         var mailpit = new ContainerBuilder(MailpitImage)
             .WithPortBinding(MailpitHttpPort, assignRandomHostPort: true)
-            .WithCreateParameterModifier(parameters => parameters.HostConfig!.Memory = MailpitMemoryLimitBytes)
+            .WithCreateParameterModifier(parameters => RestrictHost(parameters, MailpitMemoryLimitBytes))
             .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(
                 request => request.ForPort(MailpitHttpPort).ForPath("/readyz")));
         if (_dockerEndpoint is not null)

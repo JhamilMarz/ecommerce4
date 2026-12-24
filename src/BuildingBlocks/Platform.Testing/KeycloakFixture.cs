@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Docker.DotNet.Models;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Xunit;
@@ -13,9 +14,9 @@ public sealed record KeycloakTokens(string AccessToken, string RefreshToken);
 
 /// <summary>
 /// One Keycloak container with the realm <c>platform</c> of deploy/keycloak, imported at startup, and one Mailpit
-/// container that receives its emails. Slow (about a
-/// minute): use it only in tests tagged <c>[Trait("Category", "E2E")]</c>. Register it with
-/// <c>[assembly: AssemblyFixture(typeof(KeycloakFixture))]</c> or as a class fixture.
+/// container that receives its emails, with their ports published on 127.0.0.1 only. Slow (about 30 s): use it only
+/// in tests tagged <c>[Trait("Category", "E2E")]</c>, as <c>IClassFixture</c> or <c>ICollectionFixture</c> (several
+/// classes, one container) so other runs never start it.
 /// </summary>
 public sealed partial class KeycloakFixture : IAsyncLifetime
 {
@@ -64,6 +65,14 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         ? throw new InvalidOperationException("The Keycloak container is not started.")
         : new Uri($"http://{_container.Hostname}:{_container.GetMappedPublicPort(HttpPort)}");
 
+    /// <summary>Host ports of both containers.</summary>
+    internal IReadOnlyList<int> PublishedPorts =>
+    [
+        BaseAddress.Port,
+        _container!.GetMappedPublicPort(ManagementPort),
+        MailpitAddress.Port,
+    ];
+
     /// <summary>Issuer and authority of the tokens of the realm.</summary>
     public Uri Authority => new(BaseAddress, $"realms/{Realm}");
 
@@ -89,7 +98,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
                     FilePath.Of($"/opt/keycloak/data/import/{RealmFileName}"))
                 .WithPortBinding(HttpPort, assignRandomHostPort: true)
                 .WithPortBinding(ManagementPort, assignRandomHostPort: true)
-                .WithCreateParameterModifier(parameters => parameters.HostConfig!.Memory = MemoryLimitBytes)
+                .WithCreateParameterModifier(parameters => RestrictHost(parameters, MemoryLimitBytes))
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(
                     request => request.ForPort(ManagementPort).ForPath("/health/ready")));
             if (_dockerEndpoint is not null)
@@ -197,6 +206,19 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
     }
 
     private static string NewCredential() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+
+    /// <summary>
+    /// Limits the memory and publishes the ports on loopback only: Docker's default is every interface, which would
+    /// show the emails of a test run (Mailpit has no authentication) to the local network.
+    /// </summary>
+    private static void RestrictHost(CreateContainerParameters parameters, long memoryBytes)
+    {
+        parameters.HostConfig!.Memory = memoryBytes;
+        foreach (var binding in parameters.HostConfig.PortBindings.Values.SelectMany(bindings => bindings))
+        {
+            binding.HostIP = "127.0.0.1";
+        }
+    }
 
     private static string FindRealmFile()
     {
