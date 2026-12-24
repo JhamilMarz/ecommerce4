@@ -127,6 +127,10 @@
     {"id": "C-064", "file": "changes/C-064-cpu-quota-check.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-065", "file": "changes/C-065-packages-check-gaps.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-066", "file": "changes/C-066-asvs-check-gaps.md", "status": "done", "depends_on": ["E05-T011"]},
-    {"id": "C-067", "file": "changes/C-067-fix-blocker.md", "status": "done", "depends_on": []}
+    {"id": "C-067", "file": "changes/C-067-fix-blocker.md", "status": "done", "depends_on": []},
+    {"id": "C-069", "file": "changes/C-069-time-metrics.md", "status": "todo", "depends_on": []},
+    {"id": "C-070", "file": "changes/C-070-task-size-from-data.md", "status": "todo", "depends_on": ["C-069"]},
+    {"id": "C-071", "file": "changes/C-071-group-triage-findings.md", "status": "todo", "depends_on": ["C-070"]},
+    {"id": "C-072", "file": "changes/C-072-gate-tests-by-changed-projects.md", "status": "todo", "depends_on": ["C-069"]}
   ]
 }
