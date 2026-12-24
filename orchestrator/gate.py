@@ -13,8 +13,10 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Iterator
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 
 import asvs
@@ -47,6 +49,7 @@ class GateResult(NamedTuple):
     step: str | None  # The failed step; None when every step passed.
     output: str
     flaky: tuple[str, ...] = ()  # Tests that failed and then passed when they ran again.
+    steps: Mapping[str, int] = MappingProxyType({})  # Duration in ms of the steps that ran; set by `run.py`.
 
 
 @contextlib.contextmanager
@@ -299,11 +302,15 @@ def run_gate(
     runner: Runner = run_command,
     root: Path = REPOSITORY_ROOT,
     on_passed: Callable[[str], None] = lambda step: None,
+    on_timed: Callable[[str, int], None] = lambda step, milliseconds: None,
+    timer: Callable[[], float] = time.monotonic,
 ) -> GateResult:
     """Run the steps in order; return the first failed one with its trimmed output."""
     flaky: tuple[str, ...] = ()
     for step, run in STEPS:
+        started = timer()
         passed, lines = run(runner, root)
+        on_timed(step, round((timer() - started) * 1000))
         if passed and run is _run_tests:
             flaky = tuple(lines)
         if not passed:

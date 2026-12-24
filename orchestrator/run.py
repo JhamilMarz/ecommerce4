@@ -19,7 +19,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, NamedTuple
 
@@ -95,7 +96,8 @@ LOCK_NAME = "orchestrator.lock"
 Agent = Callable[[Task, str], AgentResult]
 Gate = Callable[[], GateResult]
 RulesCheck = Callable[[], tuple[bool, list[str]]]
-Workers = tuple[Agent, Agent, Gate, RulesCheck]  # Implementer, reviewer (both reviews), gate and rules check.
+Clock = Callable[[], datetime]  # The current time, with its time zone.
+Workers = tuple[Agent, Agent, Gate, RulesCheck, Clock]  # Implementer, reviewer (both reviews), gate, rules check.
 
 
 class Outcome(enum.Enum):
@@ -377,6 +379,35 @@ def _store(task: Task, findings: list[dict[str, str]], root: Path) -> None:
     _append(INBOX, [{"task": task.id, **finding} for finding in findings], root)
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _timestamp(clock: Clock) -> str:
+    return clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _timed_gate(run_gate: Gate, task: Task, attempt: int, records: list[dict], clock: Clock) -> GateResult:
+    """Run the gate and add its metrics line, also when it does not end."""
+    line = {"task": task.id, "role": efficiency.GATE_ROLE, "attempt": attempt, "started_at": _timestamp(clock)}
+
+    def add(outcome: str, steps: Mapping[str, int]) -> None:
+        records.append({**line, "ended_at": _timestamp(clock), "outcome": outcome, "steps": dict(steps)})
+
+    try:
+        result = run_gate()
+    except NotStarted:
+        raise
+    except (StopNow, KeyboardInterrupt):
+        add("interrupted", {})
+        raise
+    except Exception:
+        add("error", {})
+        raise
+    add("passed" if result.passed else result.step, result.steps)
+    return result
+
+
 def _metered(
     agent: Agent,
     role: str,
@@ -386,6 +417,7 @@ def _metered(
     effort: str,
     records: list[dict],
     findings: list[dict[str, str]],
+    clock: Clock,
 ) -> Callable[[str], AgentResult]:
     """Return the agent as a function of the prompt that keeps the metrics line and the denials of its run.
 
@@ -395,19 +427,24 @@ def _metered(
     line = {"task": task.id, "role": role, "attempt": attempt, "model": agents.MODEL_IDS[model], "effort": effort}
 
     def call(prompt: str) -> AgentResult:
+        started = _timestamp(clock)
+
+        def add(usage: dict) -> None:
+            records.append({**line, "started_at": started, "ended_at": _timestamp(clock), **usage})
+
         try:
             result = agent(task, prompt)
         except NotStarted:
             raise
         except StopNow:
-            records.append({**line, "outcome": "interrupted"})
+            add({"outcome": "interrupted"})
             raise
         except Exception:
-            records.append({**line, "outcome": "error"})
+            add({"outcome": "error"})
             raise
         # A failed run has a line even without usage numbers.
         if result.metrics is not None or not result.completed:
-            records.append({**line, **(result.metrics or {})})
+            add(result.metrics or {})
         for denial in result.denials:
             text = f"The agent was denied the tool {denial['tool']}: {denial['target']}"
             _collect(findings, "orchestrator", [{"type": "process", "text": text, "path": ""}])
@@ -490,6 +527,8 @@ def _check(
     root: Path,
     attempt: int,
     findings: list[dict[str, str]],
+    records: list[dict],
+    clock: Clock,
 ) -> Failure | None:
     """Check the allowed paths, the inbox of a triage task, the gate and then the rules of a rules task."""
     if violations := _path_violations(task, root, *baseline):
@@ -498,7 +537,7 @@ def _check(
     if task.triage and (entries := _inbox_entries(root)):
         header = f"{INBOX} still has {len(entries)} entries; turn each into a change task or discard it with a reason:"
         return Failure("inbox", _limit([header, *entries]), attempt)
-    result = run_gate()
+    result = _timed_gate(run_gate, task, attempt, records, clock)
     _collect_flaky(findings, result)
     if not result.passed:
         return Failure(f"{GATE_STEP}{result.step}", result.output, attempt)
@@ -535,6 +574,7 @@ def complete(
     reviewer: Agent,
     run_gate: Gate,
     check_rules: RulesCheck,
+    clock: Clock,
     root: Path,
     findings: list[dict[str, str]],
     records: list[dict],
@@ -571,13 +611,13 @@ def complete(
             # A failure file without findings was written before they were kept there.
             if not findings and agents.FOLLOWUPS_BLOCK.search(report):
                 _collect(findings, "implementer", agents.parse_followups(report))
-            failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings)
+            failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings, records, clock)
         elif not review_only:
             previous, before = failure, full_diff(root)
             approvals.clear()
             runs += 1
             # The agent reads the model and the effort from the task.
-            implementer = _metered(agent, "implementer", current, attempt, model, effort, records, findings)
+            implementer = _metered(agent, "implementer", current, attempt, model, effort, records, findings, clock)
             problem, answer = _implement(current, implementer, feedback, report, head, root, attempt)
             if problem:
                 _settle(records, problem.step)
@@ -590,7 +630,7 @@ def complete(
                 print(f"{task.id}: the retry changed nothing, stopping", flush=True)
                 return previous._replace(attempts=attempt, report=report)
             # A gate failure can be flaky, so the gate runs again even without changes.
-            failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings)
+            failure = _check(task, run_gate, check_rules, baseline, root, attempt, findings, records, clock)
             _settle(records, failure.step if failure else "passed")
             # Only of an answer of this run: the owner may have fixed what the one of a resumed task reported.
             if failure and failure.step.startswith(GATE_STEP) and (causes := _blockers(task, report, root)):
@@ -607,7 +647,7 @@ def complete(
                 # Only after an unreadable answer: the changes are still those that this reviewer approved.
                 if kind.role in approvals:
                     continue
-                review_run = _metered(reviewer, kind.role, task, attempt, model, effort, records, findings)
+                review_run = _metered(reviewer, kind.role, task, attempt, model, effort, records, findings, clock)
                 result = review_run(_review_prompt(task, full_diff(root), kind.rules))
                 if not result.completed:
                     _settle(records, "agent")
@@ -804,6 +844,7 @@ def _run_task(
     reviewer: Agent,
     run_gate: Gate,
     check_rules: RulesCheck,
+    clock: Clock,
     root: Path,
     totals: Totals,
     fixed: set[str],
@@ -822,7 +863,7 @@ def _run_task(
     # Read before the agents run: what they write to this ignored file is not checked, so it is discarded.
     pending = _read(root / PENDING_METRICS)
     try:
-        failure = complete(task, agent, reviewer, run_gate, check_rules, root, findings, records, resumed)
+        failure = complete(task, agent, reviewer, run_gate, check_rules, clock, root, findings, records, resumed)
     except BaseException as error:
         # The runs stopped by the usage limit already have their outcome.
         _settle(records, "interrupted" if isinstance(error, StopNow | KeyboardInterrupt) else "error")
@@ -1055,6 +1096,7 @@ def resume(
     reviewer: Agent,
     run_gate: Gate,
     check_rules: RulesCheck,
+    clock: Clock,
     root: Path,
     max_tasks: int | None,
     max_cost: float | None,
@@ -1072,7 +1114,7 @@ def resume(
         blocker.drop(item, functools.partial(_git, root))
         print(f"{task_id}: using the changes in the working tree; the copy set aside was {item.commit}")
         item = None
-    workers = (agent, reviewer, run_gate, check_rules)
+    workers = (agent, reviewer, run_gate, check_rules, clock)
     totals = Totals()
     fixed: set[str] = set()
     halted = functools.partial(_halted, totals, stop, max_tasks, max_cost)
@@ -1096,7 +1138,7 @@ def resume(
     return 1 if outcome is Outcome.STOPPED else 0
 
 
-def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], bool]) -> int:
+def approve(task_id: str, run_gate: Gate, clock: Clock, root: Path, confirm: Callable[[str], bool]) -> int:
     """Show the proposed `.claude/` changes; when the owner accepts, apply them, run the gate and commit."""
     directory = root / "backlog"
     task = _load_with_status(task_id, "approval", "does not need approval", root)
@@ -1113,7 +1155,16 @@ def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], b
     for target, proposal in _proposals(root).items():
         (root / target).parent.mkdir(parents=True, exist_ok=True)
         (root / target).write_bytes(proposal.read_bytes())
-    result = run_gate()
+    records: list[dict] = []
+    pending = _read(root / PENDING_METRICS)
+    try:
+        result = _timed_gate(run_gate, task, 1, records, clock)
+    except BaseException:
+        _append(PENDING_METRICS, records, root)
+        raise
+    # Also of a failed gate; it is part of the commit of the approval that passes.
+    _append_bytes(METRICS, (pending or b"") + _json_lines(records), root)
+    (root / PENDING_METRICS).unlink(missing_ok=True)
     if not result.passed:
         raise OrchestratorError(f"gate: {result.step}; fix it and approve again\n{result.output}")
     findings: list[dict[str, str]] = []
@@ -1133,6 +1184,7 @@ def run(
     reviewer: Agent,
     run_gate: Gate,
     check_rules: RulesCheck,
+    clock: Clock,
     root: Path,
     dry_run: bool,
     once: bool,
@@ -1148,7 +1200,7 @@ def run(
     Exit code 130: the owner stopped at once; an unfinished attempt is undone in the same way.
     """
     succeeded = True
-    workers = (agent, reviewer, run_gate, check_rules)
+    workers = (agent, reviewer, run_gate, check_rules, clock)
     totals = Totals()
     fixed: set[str] = set()
     halted = functools.partial(_halted, totals, stop, max_tasks, max_cost)
@@ -1256,7 +1308,9 @@ def request_stop(now: bool, root: Path) -> int:
 
 def _run_gate() -> GateResult:
     # In sessions of their own, the commands of the gate do not get the Ctrl+C that only asks to stop later.
-    return gate.run_gate(gate.run_in_own_session)
+    steps: dict[str, int] = {}
+    result = gate.run_gate(gate.run_in_own_session, on_timed=steps.__setitem__)
+    return result._replace(steps=steps)
 
 
 @_output_may_close()
@@ -1271,6 +1325,7 @@ def main(
     limit_cpu: Callable[[int | None], None] = lambda _: None,
     prepare: Callable[[], None] = lambda: None,
     run_command: Runner = gate.run_in_own_session,
+    clock: Clock = _utc_now,
 ) -> int:
     """`prepare` and `release` run before the first agent or gate and at the end, only in the run that holds the lock.
 
@@ -1309,7 +1364,7 @@ def main(
             return request_stop(options.now, root)
         # A dry run changes nothing, so it also works while a run is active.
         if options.dry_run:
-            return run(agent, reviewer, run_gate, check_rules, root, True, options.once, *limits, stop)
+            return run(agent, reviewer, run_gate, check_rules, clock, root, True, options.once, *limits, stop)
         limit_cpu(options.cpus)
         # An approval is one task, so there is nothing to finish first: Ctrl+C stops it at once.
         ctrl_c = stop.at_once if options.approve else stop.interrupt
@@ -1319,11 +1374,11 @@ def main(
                 prepare()
                 agent, reviewer, run_gate, confirm = map(stop.interruptible, (agent, reviewer, run_gate, confirm))
                 if options.approve:
-                    return approve(options.approve, run_gate, root, confirm)
+                    return approve(options.approve, run_gate, clock, root, confirm)
                 try:
                     if options.resume:
-                        return resume(options.resume, agent, reviewer, run_gate, check_rules, root, *limits, stop)
-                    return run(agent, reviewer, run_gate, check_rules, root, False, options.once, *limits, stop)
+                        return resume(options.resume, agent, reviewer, run_gate, check_rules, clock, root, *limits, stop)
+                    return run(agent, reviewer, run_gate, check_rules, clock, root, False, options.once, *limits, stop)
                 finally:
                     # However the run ended: the owner must know where the changes are.
                     _print_set_aside(root)

@@ -8,16 +8,23 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 import backlog
 
 METRICS_NAME = "metrics.jsonl"
 NOTE = "USD is the client's estimate at list price, not the plan quota"
 AGENT_ROLES = ("implementer", "reviewer", "security-reviewer")
+GATE_ROLE = "gate"
+TIMED_ROLES = (*AGENT_ROLES, GATE_ROLE)
 SUCCESSFUL = ("passed", "approved")
 STOPPED = ("limit", "interrupted")
-HEADINGS = ("group", "done", "USD/task", "rework", "first try", "blocked", "stopped")
+HEADINGS = (
+    "group", "done", "USD/task", "rework", "first try", "blocked", "stopped",
+    "hours", "agent-h", "gate-h", "gate-share", "min/task",
+)  # fmt: skip
 
 
 class ReportError(Exception):
@@ -33,6 +40,12 @@ class Row:
     first_try: int  # Done tasks with exactly one implementer run.
     blocked: int | None  # None when some line has no outcome, as `stopped`.
     stopped: int | None
+    # Time; None when no line of the group has its times.
+    hours: float | None  # Wall-clock, from the first start to the last end.
+    agent_hours: float | None
+    gate_hours: float | None
+    gate_share: float | None  # Of the agent and gate time, from 0 to 1.
+    minutes_per_task: float | None  # Median agent and gate time of the done tasks with all their times.
 
     def cells(self) -> list[str]:
         return [
@@ -43,6 +56,11 @@ class Row:
             str(self.first_try),
             "-" if self.blocked is None else str(self.blocked),
             "-" if self.stopped is None else str(self.stopped),
+            "-" if self.hours is None else f"{self.hours:.1f}",
+            "-" if self.agent_hours is None else f"{self.agent_hours:.1f}",
+            "-" if self.gate_hours is None else f"{self.gate_hours:.1f}",
+            "-" if self.gate_share is None else f"{self.gate_share:.0%}",
+            "-" if self.minutes_per_task is None else f"{self.minutes_per_task:.0f}",
         ]
 
 
@@ -85,6 +103,46 @@ def load_metrics(path: Path) -> list[dict]:
     return lines
 
 
+def _times(line: dict) -> tuple[datetime, datetime] | None:
+    """Return the start and end of a run; None for a line without them, as the older ones."""
+    try:
+        start, end = (datetime.fromisoformat(line[name]) for name in ("started_at", "ended_at"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    # Times with and without a zone cannot be compared.
+    return (start, end) if start.tzinfo and end.tzinfo else None
+
+
+def _is_untimed(line: dict) -> bool:
+    return line["role"] in TIMED_ROLES and _times(line) is None
+
+
+def _time_measures(lines: list[dict], done: set[str]) -> dict[str, float | None]:
+    timed = [(line, times) for line in lines if line["role"] in TIMED_ROLES and (times := _times(line))]
+    if not timed:
+        return dict.fromkeys(("hours", "agent_hours", "gate_hours", "gate_share", "minutes_per_task"))
+    agent = gate = 0.0  # Seconds.
+    tasks: dict[str, float] = defaultdict(float)
+    for line, (start, end) in timed:
+        seconds = (end - start).total_seconds()
+        if line["role"] == GATE_ROLE:
+            gate += seconds
+        else:
+            agent += seconds
+        tasks[line["task"]] += seconds
+    # A task with an older line would look faster than it was.
+    partial = {line["task"] for line in lines if _is_untimed(line)}
+    finished = [seconds for task, seconds in tasks.items() if task in done - partial]
+    wall = max(end for _, (_, end) in timed) - min(start for _, (start, _) in timed)
+    return {
+        "hours": wall.total_seconds() / 3600,
+        "agent_hours": agent / 3600,
+        "gate_hours": gate / 3600,
+        "gate_share": gate / (agent + gate) if agent + gate else None,
+        "minutes_per_task": median(finished) / 60 if finished else None,
+    }
+
+
 def _row(group: str, lines: list[dict], done: set[str]) -> Row:
     seen: set[tuple[str, str]] = set()  # Task and role of the runs so far.
     implementer_runs: dict[str, int] = defaultdict(int)
@@ -101,15 +159,18 @@ def _row(group: str, lines: list[dict], done: set[str]) -> Row:
         if role == "implementer":
             implementer_runs[task] += 1
     finished = done & {task for task, _ in seen}
-    complete = all("outcome" in line for line in lines)
+    # A gate line would count a stop again: the line of its agent has it already.
+    runs = [line for line in lines if line["role"] != GATE_ROLE]
+    complete = all("outcome" in line for line in runs)
     return Row(
         group=group,
         done=len(finished),
         cost_per_task=cost / len(finished) if finished else None,
         rework=rework / cost if cost else None,
         first_try=sum(implementer_runs.get(task) == 1 for task in finished),
-        blocked=sum(line.get("outcome") == "blocked" for line in lines) if complete else None,
-        stopped=sum(line.get("outcome") in STOPPED for line in lines) if complete else None,
+        blocked=sum(line.get("outcome") == "blocked" for line in runs) if complete else None,
+        stopped=sum(line.get("outcome") in STOPPED for line in runs) if complete else None,
+        **_time_measures(lines, done),
     )
 
 
@@ -150,13 +211,22 @@ def _failed_runs(lines: list[dict]) -> str:
     return "\n".join(text)
 
 
+def _skipped(lines: list[dict]) -> str:
+    """Say how many runs the time columns leave out; empty when none."""
+    count = sum(map(_is_untimed, lines))
+    return f"Time: skipped {count} lines without start and end times" if count else ""
+
+
 def summary(directory: Path, groups: set[str]) -> str:
     """Return the rows of these groups, without the failed runs; empty when none has metrics."""
     if not groups:
         return ""
     loaded, done = _load_groups(directory)
     rows = [_row(group, loaded[group], done) for group in sorted(groups & loaded.keys())]
-    return f"Efficiency ({NOTE}):\n{_table(rows)}" if rows else ""
+    if not rows:
+        return ""
+    skipped = _skipped([line for group in groups & loaded.keys() for line in loaded[group]])
+    return "\n".join(filter(None, [f"Efficiency ({NOTE}):", _table(rows), skipped]))
 
 
 def report(directory: Path, group: str | None = None) -> str:
@@ -166,7 +236,8 @@ def report(directory: Path, group: str | None = None) -> str:
         raise ReportError(f"unknown group '{group}'; groups with metrics: {', '.join(sorted(loaded)) or '-'}")
     names = sorted(loaded) if group is None else [group]
     table = _table([_row(name, loaded[name], done) for name in names])
-    return f"{NOTE}\n\n{table}\n\n{_failed_runs([line for name in names for line in loaded[name]])}"
+    lines = [line for name in names for line in loaded[name]]
+    return "\n\n".join(filter(None, [NOTE, table, _skipped(lines), _failed_runs(lines)]))
 
 
 def main(arguments: list[str] | None = None) -> int:

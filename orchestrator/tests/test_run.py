@@ -1,5 +1,6 @@
 import contextlib
 import io
+import itertools
 import json
 import os
 import signal
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -211,7 +213,8 @@ class RunTests(RunTestCase):
         self.assertEqual(self.git("log", "-1", "--format=%B").strip(), "feat(x): title of X-1 [X-1]")
         self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), "2")
         changes = self.git("show", "--format=", "--name-status", "--no-renames", "HEAD").splitlines()
-        self.assertEqual(changes, ["M\tbacklog/index.json", "A\tsrc/new.txt", "D\tsrc/old.txt"])
+        expected = ["M\tbacklog/index.json", "A\tbacklog/metrics.jsonl", "A\tsrc/new.txt", "D\tsrc/old.txt"]
+        self.assertEqual(changes, expected)
         self.assertIn('"status": "done"', self.git("show", "HEAD:backlog/index.json"))
         self.assertEqual(self.git("status", "--porcelain"), "")
 
@@ -590,7 +593,9 @@ class RunTests(RunTestCase):
         self.assertIn("+new skill", output)
         self.assertEqual(self.statuses(), ["done", "todo"])
         changes = self.git("show", "--format=", "--name-only", "HEAD").splitlines()
-        self.assertEqual(changes, [".claude/skills/a.md", "backlog/index.json", "src/new.txt"])
+        self.assertEqual(changes, [".claude/skills/a.md", "backlog/index.json", "backlog/metrics.jsonl", "src/new.txt"])
+        gate_line = self.metrics("HEAD", gates=True)[-1]
+        self.assertEqual((gate_line["role"], gate_line["outcome"]), ("gate", "passed"))
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_should_change_nothing_when_owner_declines(self):
@@ -747,12 +752,14 @@ class RunTests(RunTestCase):
 
         return act
 
-    def metrics(self, revision=None):
+    def metrics(self, revision=None, gates=False):
+        """Return the metrics lines; those of the gate only with `gates`."""
         if revision:
             text = self.git("show", f"{revision}:backlog/metrics.jsonl")
         else:
             text = (self.root / "backlog/metrics.jsonl").read_text(encoding="utf-8")
-        return [json.loads(line) for line in text.splitlines()]
+        lines = [json.loads(line) for line in text.splitlines()]
+        return [line for line in lines if gates or line.get("role") != "gate"]
 
     def test_should_commit_one_metrics_line_per_agent_run(self):
         reviewed = AgentResult(True, APPROVED, {"is_error": False, "num_turns": 2, "total_cost_usd": 0.25})
@@ -777,9 +784,45 @@ class RunTests(RunTestCase):
         code, _ = self.run_main([self.edit("backlog/metrics.jsonl"), self.edit()], [GREEN], [APPROVED])
         self.assertEqual(code, 0)
         self.assertIn("backlog/metrics.jsonl (already restored)", self.prompts[1])
-        self.assertFalse((self.root / "backlog/metrics.jsonl").exists())
+        # Only what the orchestrator wrote is left.
+        self.assertEqual([line["role"] for line in self.metrics(gates=True)], ["gate"])
+
+    def clock(self):
+        """Return a clock that is one minute later at each call."""
+        minutes = itertools.count()
+        return lambda: datetime(2026, 1, 1, 10, tzinfo=UTC) + timedelta(minutes=next(minutes))
+
+    def times(self, line):
+        return line["started_at"], line["ended_at"]
+
+    def test_should_record_times_of_agent_and_gate_runs(self):
+        passed = GateResult(True, None, "", steps={"context": 5, "tests": 70})
+        code, _ = self.run_main([self.metered()], [passed], [self.reply(APPROVED)], clock=self.clock())
+        self.assertEqual(code, 0)
+        implementer, gate_line, reviewer = self.metrics("HEAD", gates=True)
+        self.assertEqual(self.times(implementer), ("2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z"))
+        expected = {"task": "X-1", "role": "gate", "attempt": 1, "outcome": "passed"}
+        expected |= {"started_at": "2026-01-01T10:02:00Z", "ended_at": "2026-01-01T10:03:00Z"}
+        self.assertEqual(gate_line, expected | {"steps": {"context": 5, "tests": 70}})
+        self.assertEqual(self.times(reviewer), ("2026-01-01T10:04:00Z", "2026-01-01T10:05:00Z"))
+
+    def test_should_record_failed_step_on_gate_line(self):
+        failed = GateResult(False, "tests", "Failed T.Should_Work", steps={"context": 5, "tests": 70})
+        self.run_main(self.edits(), [failed, GREEN], [APPROVED])
+        lines = [line for line in self.metrics(gates=True) if line["role"] == "gate"]
+        self.assertEqual([(line["attempt"], line["outcome"]) for line in lines], [(1, "tests"), (2, "passed")])
+        self.assertEqual(lines[0]["steps"], {"context": 5, "tests": 70})
+
+    def test_should_store_gate_line_of_resume(self):
+        self.run_main([lambda: AgentResult(False, "timeout")])
+        code, _ = self.run_main([], [GREEN], [APPROVED], arguments=["--resume", "X-1"])
+        self.assertEqual(code, 0)
+        lines = [line for line in self.metrics("HEAD", gates=True) if line["role"] == "gate"]
+        self.assertEqual([(line["task"], line["outcome"]) for line in lines], [("X-1", "passed")])
 
     USAGE = {"num_turns": 1, "total_cost_usd": 0.1}
+    # Of a run that did not end with usage numbers.
+    RUN_KEYS = {"task", "role", "attempt", "model", "effort", "started_at", "ended_at", "outcome"}
 
     def reply(self, text, completed=True, limit=False):
         return AgentResult(completed, text, dict(self.USAGE), (), limit)
@@ -787,9 +830,10 @@ class RunTests(RunTestCase):
     def outcomes(self, revision=None):
         return [(line["role"], line["outcome"]) for line in self.metrics(revision)]
 
-    def pending(self):
+    def pending(self, gates=False):
         text = (self.root / run.PENDING_METRICS).read_text(encoding="utf-8")
-        return [json.loads(line) for line in text.splitlines()]
+        lines = [json.loads(line) for line in text.splitlines()]
+        return [line for line in lines if gates or line["role"] != "gate"]
 
     def test_should_record_failed_step_and_review_outcomes(self):
         def fix():
@@ -840,7 +884,7 @@ class RunTests(RunTestCase):
         code, output = self.run_main([lambda: AgentResult(False, "timeout")])
         self.assertEqual(code, 1)
         run_line, blocked = self.metrics()
-        self.assertEqual(set(run_line), {"task", "role", "attempt", "model", "effort", "outcome"})
+        self.assertEqual(set(run_line), self.RUN_KEYS)
         self.assertEqual(run_line["outcome"], "agent")
         self.assertEqual(blocked, {"task": "X-1", "role": "orchestrator", "outcome": "blocked", "step": "agent"})
         self.assertIn("0 turns, 0.0000 USD", output)
@@ -877,7 +921,7 @@ class RunTests(RunTestCase):
         self.assert_undone(code, output)
         implementer, reviewer = self.pending()
         self.assertEqual((implementer["outcome"], implementer["num_turns"]), ("passed", 3))
-        self.assertEqual(set(reviewer), {"task", "role", "attempt", "model", "effort", "outcome"})
+        self.assertEqual(set(reviewer), self.RUN_KEYS)
         self.assertEqual((reviewer["role"], reviewer["outcome"]), ("reviewer", "interrupted"))
 
     def test_should_record_interrupted_when_implementer_is_stopped_during_gate(self):

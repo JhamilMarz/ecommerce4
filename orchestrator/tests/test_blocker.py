@@ -428,7 +428,7 @@ class BlockerTests(RunTestCase):
         self.assertIn("Stopping: 0.5000 USD estimated, the limit is 0.5", output)
         self.assert_set_aside()
         lines = [json.loads(line) for line in self.git("show", "HEAD:backlog/metrics.jsonl").splitlines()]
-        self.assertEqual([(line["task"], line["outcome"]) for line in lines], [("C-001", "passed")])
+        self.assertEqual([(line["task"], line["outcome"]) for line in lines if line["role"] != "gate"], [("C-001", "passed")])
 
     def test_should_not_start_fix_when_stop_is_requested(self):
         def act():

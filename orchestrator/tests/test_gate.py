@@ -1,5 +1,6 @@
 import contextlib
 import io
+import itertools
 import os
 import sys
 import tempfile
@@ -137,6 +138,17 @@ class GateTests(unittest.TestCase):
         self.assertEqual(gate.GateResult(True, None, ""), result)
         self.assertEqual(STEP_NAMES, self.passed_steps)
         self.assertEqual(["build", "status", "format", "test", "-m"], runner.executed)
+
+    def test_should_time_only_the_steps_that_ran(self):
+        steps: list[tuple[str, int]] = []
+        ticks = itertools.count()
+        gate.run_gate(
+            FakeRunner({"build": BUILD_OUTPUT}),
+            self.root,
+            on_timed=lambda step, milliseconds: steps.append((step, milliseconds)),
+            timer=lambda: next(ticks) / 4,
+        )
+        self.assertEqual([("context", 250), ("build", 250)], steps)
 
     def test_should_fail_after_build_when_packages_check_fails(self):
         (self.root / gate.SOLUTION).unlink()

@@ -10,6 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import efficiency
 
+NO_TIME = ["-"] * 5
+
+
+def timed(task, role, start, end, **values):
+    """A line that ran from `start` to `end`, as minutes after 10:00."""
+    started_at, ended_at = (f"2026-01-01T{10 + at // 60:02}:{at % 60:02}:00Z" for at in (start, end))
+    return {**line(task, role, **values), "started_at": started_at, "ended_at": ended_at}
+
 
 def line(task, role="implementer", cost=1.0, outcome="passed"):
     result = {"task": task, "role": role, "total_cost_usd": cost}
@@ -58,31 +66,71 @@ class EfficiencyTests(unittest.TestCase):
         code, output, _ = self.run_main()
         self.assertEqual(code, 0)
         self.assertIn("not the plan quota", output)
-        self.assertEqual(self.row(output, "E01"), ["E01", "2", "2.00", "12%", "1", "1", "2"])
-        self.assertEqual(self.row(output, "C"), ["C", "1", "2.00", "0%", "1", "0", "0"])
+        self.assertEqual(self.row(output, "E01"), ["E01", "2", "2.00", "12%", "1", "1", "2", *NO_TIME])
+        self.assertEqual(self.row(output, "C"), ["C", "1", "2.00", "0%", "1", "0", "0", *NO_TIME])
+
+    def test_should_measure_time_of_each_group(self):
+        self.write(
+            [
+                timed("E01-T001", "implementer", 0, 30),
+                timed("E01-T001", "gate", 30, 40, cost=0, outcome="tests"),
+                timed("E01-T001", "reviewer", 40, 60, outcome="approved"),
+                timed("E01-T002", "implementer", 90, 110),
+                timed("E01-T002", "gate", 110, 120, cost=0),
+                # Not done: its time counts, but not for the median.
+                timed("E01-T003", "implementer", 160, 180),
+                {"task": "E01-T003", "role": "orchestrator", "outcome": "blocked"},
+            ],
+            done=("E01-T001", "E01-T002"),
+            todo=("E01-T003",),
+        )
+        _, output, _ = self.run_main()
+        row = self.row(output, "E01")
+        self.assertEqual(row[-5:], ["3.0", "1.5", "0.3", "18%", "45"])
+        # The gate lines are no cost, rework or run of their own.
+        self.assertEqual(row[1:7], ["2", "2.00", "0%", "2", "1", "0"])
+        self.assertNotIn("tests:", output)
+        self.assertNotIn("Time: skipped", output)
+
+    def test_should_skip_and_count_lines_without_times(self):
+        self.write(
+            [
+                line("E01-T001"),
+                timed("E01-T001", "reviewer", 0, 30, outcome="approved"),
+                timed("E01-T002", "implementer", 30, 90),
+                {**line("E01-T002", "reviewer"), "started_at": "broken", "ended_at": None},
+                {"task": "E01-T002", "role": "orchestrator", "outcome": "blocked"},
+            ],
+            done=("E01-T001", "E01-T002"),
+        )
+        _, output, _ = self.run_main()
+        # Neither task has all its times, so there is no median.
+        self.assertEqual(self.row(output, "E01")[-5:], ["1.5", "1.5", "0.0", "0%", "-"])
+        self.assertIn("Time: skipped 2 lines", output)
+        self.assertIn("Time: skipped 2 lines", efficiency.summary(self.directory, {"E01"}))
 
     def test_should_count_only_later_runs_of_security_reviewer_as_rework(self):
         first = [line("E01-T001", cost=2.0), line("E01-T001", "reviewer", 1.0, "approved")]
         self.write([*first, line("E01-T001", "security-reviewer", 1.0, "approved")])
         _, output, _ = self.run_main()
-        self.assertEqual(self.row(output, "E01"), ["E01", "1", "4.00", "0%", "1", "0", "0"])
+        self.assertEqual(self.row(output, "E01"), ["E01", "1", "4.00", "0%", "1", "0", "0", *NO_TIME])
 
         rejected = line("E01-T001", "security-reviewer", 1.0, "rejected")
         self.write([*first, rejected, line("E01-T001", "security-reviewer", 1.0, "approved")])
         _, output, _ = self.run_main()
-        self.assertEqual(self.row(output, "E01"), ["E01", "1", "5.00", "20%", "1", "0", "0"])
+        self.assertEqual(self.row(output, "E01"), ["E01", "1", "5.00", "20%", "1", "0", "0", *NO_TIME])
         self.assertIn("rejected: 1 runs, 1.00 USD", output)
 
     def test_should_show_dash_when_outcomes_are_missing(self):
         self.write([line("E01-T001", outcome=None), line("E01-T001", "reviewer", 1.0, "approved")])
         _, output, _ = self.run_main()
-        self.assertEqual(self.row(output, "E01"), ["E01", "1", "2.00", "0%", "1", "-", "-"])
+        self.assertEqual(self.row(output, "E01"), ["E01", "1", "2.00", "0%", "1", "-", "-", *NO_TIME])
         self.assertIn("not counted: 1 runs without outcome", output)
 
     def test_should_show_dash_when_no_task_is_done(self):
         self.write([line("E01-T001", cost=0)], done=(), todo=("E01-T001",))
         _, output, _ = self.run_main()
-        self.assertEqual(self.row(output, "E01"), ["E01", "0", "-", "-", "0", "0", "0"])
+        self.assertEqual(self.row(output, "E01"), ["E01", "0", "-", "-", "0", "0", "0", *NO_TIME])
 
     def test_should_list_failed_runs_by_cost(self):
         self.write(
