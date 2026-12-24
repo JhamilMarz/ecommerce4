@@ -10,6 +10,8 @@ E05 lets tenants manage their users through the Keycloak Admin API. Checked on K
 
 ## Decision
 - **Permissions of the service account:** fine-grained admin permissions in the realm file, never the roles `manage-users` or `view-users`.
+- **Exclusion of `superadmin`:** needs both the positive and the negative client policy, decided `UNANIMOUS`. The negative policy alone lets every other client, such as `admin-cli`, reset its credential.
+- **First user of a tenant:** the platform admin invites it. The tenant comes from the route and is checked against Keycloak.
 - **Source of truth:** Keycloak only. The Identity module has no table and no schema; nothing copies names or emails. This is an exception to "each module owns one schema" (architecture).
 - **Tenant isolation:** every operation on one user first reads it as a member of the organization of the caller. A user of another tenant is "not found".
 - **One tenant per user:** Keycloak allows several organizations, so the Identity module never adds an existing user of another tenant.
@@ -22,7 +24,7 @@ E05 lets tenants manage their users through the Keycloak Admin API. Checked on K
 - − It still gives access to tenant users: `manage` includes resetting their credentials. The secret stays as critical as a database password.
 - − User lists have no total: the count of Keycloak ignores the search. They return `hasMore`, an exception to `Page<T>`.
 - − The audit interceptor (E08) does not see changes of users; Keycloak admin events or explicit entries must cover them.
-- − A further platform administrator needs the same exclusion as `superadmin` in the realm.
+- − Further platform administrators and service accounts with admin roles need the same exclusion as `superadmin` in the realm.
 
 ## Revisit when
 A requirement needs sorting, totals or joins over users → add a read copy in the module.

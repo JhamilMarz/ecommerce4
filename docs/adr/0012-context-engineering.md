@@ -11,7 +11,7 @@ The flow and its prompts are a product of this repository, designed and reviewed
 2. **Automation, not owner work.** A problem is solved in the orchestrator, the gate, the backlog validator or a prompt, never with a manual step or a reminder. A stop that waits for the owner is a gap to close: whoever reports one also proposes how the flow would solve it alone. The exceptions are in "Where a person decides".
 3. **Prevent the stop.** When one task blocks, fix the cause and check all pending tasks for the same problem before the flow continues.
 4. **State in the repository.** What a later session needs is in git (docs, ADR, backlog), never in a conversation or in the memory of a tool.
-5. **Few tokens by design.** Prefer a deterministic check to a prompt, a short prompt to a long one, and no agent run when its result is already known. Efficiency is judged on the design of the flow, not on single runs, with three measures per epic (`orchestrator/efficiency.py`): **cost per finished task** (cost of all runs, also of unfinished tasks, divided by the tasks `done`), **rework share** (cost of the runs after the first implementer and the first reviewer run of each task) and **stops that need the owner** (blocked tasks). The cost is an estimate at list price, not the plan quota.
+5. **Few tokens by design.** Prefer a deterministic check to a prompt, a short prompt to a long one, and no agent run when its result is already known. Efficiency is judged on the design of the flow, not on single runs, with three measures per epic (`orchestrator/efficiency.py`): **cost per finished task** (cost of all runs, also of unfinished tasks, divided by the tasks `done`), **rework share** (cost of the runs after the first implementer, reviewer and security reviewer run of each task) and **stops that need the owner** (blocked tasks). The cost is an estimate at list price, not the plan quota.
 6. **Reusable in the next project.** The flow must start a new system from zero without meeting the same errors again. A lesson becomes a check, a prompt rule or a template of the flow, not a patch for one task; what depends on this project (paths, stack, commands) is configuration.
 
 ### Where a person decides
@@ -21,7 +21,7 @@ Full automation is not the goal. A step is automatic when a check can prove its 
 |---|---|
 | Code, tests and docs inside `Allowed paths` | Relaxing or removing a rule, a threshold or a security check |
 | Retries, blocked tasks, triage of findings | Permissions and instructions of the agents (`.claude/`, allowed commands) |
-| New architecture rules, or a fix that still detects every earlier violation (after E04) | A new or changed decision (ADR), above all in authentication, permissions or tenant isolation |
+| New architecture rules, or a fix that still detects every earlier violation | A new or changed decision (ADR), above all in authentication, permissions or tenant isolation |
 | Dependency updates that pass the gate | Accepting a known vulnerability or a finding of the secret scan |
 | Commit on the local branch | Real secrets, production, deleting data, publishing |
 

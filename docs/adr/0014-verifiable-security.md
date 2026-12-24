@@ -16,11 +16,11 @@ Agents write the code and nobody reads every line, so "secure" must be something
 | Endpoints need a user by default; tasks ask for 401/403 tests and tests with two tenants | Exists |
 | Secret scan, architecture tests, warnings as errors | Exists |
 | Agents: limited commands and paths, no push, separate reviewer | Exists |
-| Requirement table (ASVS) | Missing |
-| All security analyzer rules of .NET as errors | Missing |
-| Vulnerable packages and licenses as an explicit gate step | Missing |
-| Check that every endpoint declares its permission | Missing |
-| Security review by a second agent, only for tasks that touch authentication, permissions, tenants or personal data | Missing |
+| Requirement table (ASVS) | Exists |
+| All security analyzer rules of .NET as errors | Exists |
+| Vulnerable packages and licenses as an explicit gate step (`packages`) | Exists |
+| Check that every endpoint declares its access | Exists |
+| Security review by a second agent, only for tasks that touch authentication, permissions, tenants or personal data | Exists |
 | Scan of the container images and of the running application | Missing, with E11 |
 
 ## Consequences

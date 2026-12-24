@@ -118,7 +118,7 @@
     {"id": "C-055", "file": "changes/C-055-migration-stopping-token.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-056", "file": "changes/C-056-exception-logging-tests.md", "status": "done", "depends_on": ["C-048"]},
     {"id": "C-057", "file": "changes/C-057-no-concatenated-sql.md", "status": "done", "depends_on": ["E05-T011"]},
-    {"id": "C-058", "file": "changes/C-058-adr-workflow-drift.md", "status": "todo", "depends_on": ["E05-T011"]},
+    {"id": "C-058", "file": "changes/C-058-adr-workflow-drift.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-059", "file": "changes/C-059-resume-gaps.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-060", "file": "changes/C-060-stop-and-outcome-gaps.md", "status": "todo", "depends_on": ["C-059"]},
     {"id": "C-061", "file": "changes/C-061-parsing-and-security-paths.md", "status": "todo", "depends_on": ["C-060"]},
