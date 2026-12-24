@@ -62,6 +62,34 @@ public sealed class GetAndListTenantsEndpointTests(PlatformApi api) : IClassFixt
     }
 
     [Fact]
+    public async Task Should_ReturnNoRow_When_SearchHoldsQuotesAndSql()
+    {
+        using var client = api.CreatePlatformAdminClient();
+        await CreateAsync(client, "injection_probe");
+        string[] searches =
+        [
+            "'",
+            "\"",
+            "injection_probe' OR '1'='1",
+            "' OR 1=1 --",
+            "\\' OR true --",
+            "'; DROP TABLE tenants.tenants; --",
+            "' UNION SELECT * FROM tenants.tenants --",
+        ];
+
+        foreach (var search in searches)
+        {
+            var body = await GetOkAsync(client, "/api/tenants?search=" + Uri.EscapeDataString(search));
+
+            Assert.Empty(body["items"]!.AsArray());
+            Assert.Equal(0, body["total"]!.GetValue<int>());
+        }
+
+        var after = await GetOkAsync(client, "/api/tenants?search=injection_probe");
+        Assert.Equal(1, after["total"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task Should_UseTheDefaultPage_When_ListHasNoParameters()
     {
         using var client = api.CreatePlatformAdminClient();
