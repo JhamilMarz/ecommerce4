@@ -65,7 +65,10 @@ internal sealed partial class KeycloakTenantUsers(
         }
 
         // One user more than the page tells whether there is a next one.
-        var query = string.Create(CultureInfo.InvariantCulture, $"first={first}&max={pageSize + 1}");
+        // The brief representation, the default, omits the required actions and attributes such as the time zone.
+        var query = string.Create(
+            CultureInfo.InvariantCulture,
+            $"briefRepresentation=false&first={first}&max={pageSize + 1}");
         if (!string.IsNullOrWhiteSpace(search))
         {
             query = $"search={Uri.EscapeDataString(search)}&{query}";

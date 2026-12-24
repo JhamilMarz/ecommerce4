@@ -20,7 +20,7 @@ namespace Platform.Host.Tests.EndToEnd;
 /// The real host with a migrated database and a real Keycloak. Shared by the end-to-end classes
 /// (<see cref="RealPlatformGroup"/>): each test uses its own tenant keys and emails.
 /// Until E06 there is no permission source and no <c>roles</c> claim, so the host of the tests gives every
-/// caller a role with <c>identity.users.update</c>; the tokens themselves are real.
+/// caller a role with <c>identity.users.read</c> and <c>identity.users.update</c>; the tokens themselves are real.
 /// </summary>
 public sealed class RealPlatform(PostgresFixture postgres) : IAsyncLifetime
 {
@@ -114,7 +114,8 @@ public sealed class RealPlatform(PostgresFixture postgres) : IAsyncLifetime
     {
         var username = $"member-{Guid.NewGuid():N}";
         var credential = Guid.NewGuid().ToString("N");
-        // The bootstrap admin: the service account of the platform has no access to users.
+        // The bootstrap admin, although the service account of the platform may manage users (ADR-0015): the setup
+        // of a test must not depend on the access under test.
         using var admin = await CreateAdminApiClientAsync();
         using var user = await admin.PostAsJsonAsync(
             new Uri(_users, UriKind.Relative),
@@ -136,6 +137,16 @@ public sealed class RealPlatform(PostgresFixture postgres) : IAsyncLifetime
             Cancellation);
         Assert.Equal(HttpStatusCode.Created, membership.StatusCode);
         return (username, credential);
+    }
+
+    /// <summary>Takes the user out of the organization; the user itself stays.</summary>
+    public async Task RemoveMemberAsync(Guid organizationId, Guid userId)
+    {
+        using var admin = await CreateAdminApiClientAsync();
+        using var response = await admin.DeleteAsync(
+            new Uri($"{_organizations}/{organizationId}/members/{userId}", UriKind.Relative),
+            Cancellation);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
     /// <summary>The user as the Admin API of Keycloak shows it.</summary>
@@ -248,7 +259,7 @@ public sealed class RealPlatform(PostgresFixture postgres) : IAsyncLifetime
             Task.FromResult<IReadOnlyDictionary<Guid, IReadOnlySet<string>>>(
                 new Dictionary<Guid, IReadOnlySet<string>>
                 {
-                    [_userUpdaterRole] = new HashSet<string> { "identity.users.update" },
+                    [_userUpdaterRole] = new HashSet<string> { "identity.users.read", "identity.users.update" },
                 });
     }
 }

@@ -112,7 +112,7 @@
     {"id": "C-068", "file": "changes/C-068-blocker-several-files.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-050", "file": "changes/C-050-input-rules.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-051", "file": "changes/C-051-identity-state-cancellation.md", "status": "done", "depends_on": ["C-050"]},
-    {"id": "C-052", "file": "changes/C-052-user-e2e-gaps.md", "status": "todo", "depends_on": ["C-051"]},
+    {"id": "C-052", "file": "changes/C-052-user-e2e-gaps.md", "status": "done", "depends_on": ["C-051"]},
     {"id": "C-053", "file": "changes/C-053-keycloak-test-gaps.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-054", "file": "changes/C-054-tenant-lock-timeout.md", "status": "todo", "depends_on": ["C-050"]},
     {"id": "C-055", "file": "changes/C-055-migration-stopping-token.md", "status": "todo", "depends_on": ["E05-T011"]},

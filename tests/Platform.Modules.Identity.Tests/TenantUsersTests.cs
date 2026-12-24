@@ -88,12 +88,12 @@ public sealed class TenantUsersTests
     }
 
     [Theory]
-    [InlineData(null, 1, 20, "first=0&max=21")]
-    [InlineData(" ", 3, 20, "first=40&max=21")]
-    [InlineData("ana", 1, 1, "search=ana&first=0&max=2")]
-    [InlineData("a b&max=9#+/?%", 2, 10, "search=a%20b%26max%3D9%23%2B%2F%3F%25&first=10&max=11")]
-    [InlineData("ñ", 1, 100, "search=%C3%B1&first=0&max=101")]
-    [InlineData(null, int.MaxValue, 1, "first=2147483646&max=2")]
+    [InlineData(null, 1, 20, "briefRepresentation=false&first=0&max=21")]
+    [InlineData(" ", 3, 20, "briefRepresentation=false&first=40&max=21")]
+    [InlineData("ana", 1, 1, "search=ana&briefRepresentation=false&first=0&max=2")]
+    [InlineData("a b&max=9#+/?%", 2, 10, "search=a%20b%26max%3D9%23%2B%2F%3F%25&briefRepresentation=false&first=10&max=11")]
+    [InlineData("ñ", 1, 100, "search=%C3%B1&briefRepresentation=false&first=0&max=101")]
+    [InlineData(null, int.MaxValue, 1, "briefRepresentation=false&first=2147483646&max=2")]
     public async Task ListAsync_Arguments_SendsTheEscapedQuery(string? search, int page, int pageSize, string query)
     {
         var stub = new Stub(HttpStatusCode.OK, "[]");

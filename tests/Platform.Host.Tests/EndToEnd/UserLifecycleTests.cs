@@ -96,6 +96,64 @@ public sealed partial class UserLifecycleTests(RealPlatform platform)
         Assert.Equal("America/Lima", Assert.Single(attributes["zoneinfo"]!.AsArray())!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task Should_ShowTheDataOfThePendingUser_When_UsersAreRead()
+    {
+        var invited = await InviteFirstUserAsync();
+        using var manager = await CreateManagerClientAsync(invited.TenantId);
+
+        var list = await manager.GetFromJsonAsync<JsonObject>(
+            new Uri("/api/identity/users", UriKind.Relative),
+            Cancellation);
+        var single = await manager.GetFromJsonAsync<JsonObject>(
+            new Uri($"/api/identity/users/{invited.Id}", UriKind.Relative),
+            Cancellation);
+
+        var listed = Assert.Single(
+            list!["items"]!.AsArray(),
+            item => item!["id"]!.GetValue<Guid>() == invited.Id);
+        AssertPendingInvitee(listed!.AsObject());
+        AssertPendingInvitee(single!);
+    }
+
+    [Fact]
+    public async Task Should_AdoptTheUser_When_PendingUserWithoutTenantIsInvitedAgain()
+    {
+        var invited = await InviteFirstUserAsync();
+        // What a failed invitation leaves: the pending user, outside every organization.
+        await platform.RemoveMemberAsync(invited.TenantId, invited.Id);
+        using var superadmin = await platform.CreateSuperadminClientAsync();
+        var (tenantId, _) = await CreateTenantAsync(superadmin);
+
+        using var response = await InviteAsync(superadmin, tenantId, invited.Email, "Grace");
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var adopted = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
+        Assert.Equal(invited.Id, adopted!["id"]!.GetValue<Guid>());
+        using var manager = await CreateManagerClientAsync(tenantId);
+        var user = await manager.GetFromJsonAsync<JsonObject>(
+            new Uri($"/api/identity/users/{invited.Id}", UriKind.Relative),
+            Cancellation);
+        Assert.Equal("Grace", user!["firstName"]!.GetValue<string>());
+        Assert.True(user["pending"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheInvitation_When_EmailIsOfAUserOfAnotherTenant()
+    {
+        var invited = await InviteFirstUserAsync();
+        using var superadmin = await platform.CreateSuperadminClientAsync();
+        var (tenantId, _) = await CreateTenantAsync(superadmin);
+
+        using var response = await InviteAsync(superadmin, tenantId, invited.Email, "Grace");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
+        Assert.Equal("IDENTITY.EMAIL_TAKEN", problem!["code"]!.GetValue<string>());
+        var user = await platform.GetUserAsync(invited.Id);
+        Assert.Equal("Ada", user["firstName"]!.GetValue<string>());
+    }
+
     [GeneratedRegex(@"https?://[^\s<>""]+/login-actions/action-token\?[^\s<>""]+")]
     private static partial Regex LinkPattern();
 
@@ -115,22 +173,42 @@ public sealed partial class UserLifecycleTests(RealPlatform platform)
         return platform.CreateClient(await platform.Keycloak.GetUserTokenAsync(username, credential, Cancellation));
     }
 
-    private async Task<InvitedUser> InviteFirstUserAsync()
+    private static void AssertPendingInvitee(JsonObject user)
+    {
+        Assert.Equal(Locale, user["locale"]?.GetValue<string>());
+        Assert.Equal(TimeZone, user["timeZone"]?.GetValue<string>());
+        Assert.True(user["pending"]!.GetValue<bool>());
+    }
+
+    private static async Task<(Guid Id, string Key)> CreateTenantAsync(HttpClient superadmin)
     {
         var key = $"t{Guid.NewGuid():N}"[..20];
-        using var superadmin = await platform.CreateSuperadminClientAsync();
         using var tenant = await superadmin.PostAsJsonAsync(
             new Uri("/api/tenants", UriKind.Relative),
             new { key, name = "Acme Inc", locale = "en", timeZone = "America/La_Paz", localCurrency = "BOB" },
             Cancellation);
         Assert.Equal(HttpStatusCode.Created, tenant.StatusCode);
         var tenantId = (await tenant.Content.ReadFromJsonAsync<JsonObject>(Cancellation))!["id"]!.GetValue<Guid>();
+        return (tenantId, key);
+    }
+
+    private static Task<HttpResponseMessage> InviteAsync(
+        HttpClient superadmin,
+        Guid tenantId,
+        string email,
+        string firstName) =>
+        superadmin.PostAsJsonAsync(
+            new Uri($"/api/identity/tenants/{tenantId}/users", UriKind.Relative),
+            new { email, firstName, lastName = "Lovelace", locale = Locale, timeZone = TimeZone },
+            Cancellation);
+
+    private async Task<InvitedUser> InviteFirstUserAsync()
+    {
+        using var superadmin = await platform.CreateSuperadminClientAsync();
+        var (tenantId, key) = await CreateTenantAsync(superadmin);
 
         var email = $"ada-{Guid.NewGuid():N}@users.test";
-        using var response = await superadmin.PostAsJsonAsync(
-            new Uri($"/api/identity/tenants/{tenantId}/users", UriKind.Relative),
-            new { email, firstName = "Ada", lastName = "Lovelace", locale = Locale, timeZone = TimeZone },
-            Cancellation);
+        using var response = await InviteAsync(superadmin, tenantId, email, "Ada");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var user = await response.Content.ReadFromJsonAsync<JsonObject>(Cancellation);
 
