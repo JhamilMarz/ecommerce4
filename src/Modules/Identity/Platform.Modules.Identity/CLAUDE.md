@@ -18,7 +18,7 @@ Features use `Users/ITenantUsers`, never HTTP. Required at startup: `Platform:Ke
 - `TimeZone` is editable by the user in Keycloak: treat it as untrusted.
 - Lists have `HasMore`, no total.
 - `PUT users/{id}`: send the email with the attributes, or Keycloak clears it. Attributes are replaced as a whole: read `users/{id}` and send the others back (`UpdateAsync`). A body with only `enabled` keeps every field.
-- Disabled users keep their sessions: disable, then end them (`EndSessionsAsync`).
+- Disabled users keep their sessions: disable, then end them (`EndSessionsAsync`). Disable and enable ignore cancellation from the first write on.
 - Never put a user in a second organization: Keycloak allows it. `AddAsync` checks again after joining, because of parallel invitations. From the join on it ignores cancellation, and any failure removes the membership.
 - `AddAsync` adopts the user a failed invitation left (same email, pending, enabled, no organization); any other existing email is taken.
 

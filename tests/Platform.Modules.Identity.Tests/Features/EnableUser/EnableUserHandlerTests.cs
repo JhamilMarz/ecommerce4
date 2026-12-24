@@ -43,6 +43,21 @@ public sealed class EnableUserHandlerTests
         Assert.Empty(_logger.Entries);
     }
 
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task Handle_RequestCancelled_WritesAreNotCancelled(bool enabled, int writes)
+    {
+        _users.User = StubTenantDirectory.CreateUser() with { Enabled = enabled };
+
+        await new EnableUserHandler(_users, new StubCurrentUser(_tenantId), _logger)
+            .Handle(new EnableUserCommand(_users.User.Id), new CancellationToken(canceled: true));
+
+        Assert.Equal(
+            Enumerable.Repeat(CancellationToken.None, writes),
+            _users.Writes.Select(write => write.Cancellation));
+    }
+
     [Fact]
     public async Task Handle_SessionsNotEnded_ThrowsAndStaysDisabled()
     {

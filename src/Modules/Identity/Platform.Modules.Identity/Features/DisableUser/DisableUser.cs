@@ -33,14 +33,15 @@ internal sealed partial class DisableUserHandler(
             return IdentityErrors.UserNotFound;
         }
 
-        await users.SetEnabledAsync(user.Id, enabled: false, cancellationToken);
+        // From the first write on, not cancelled: an aborted request must not leave the sessions of a disabled user
+        // or lose the log of the change.
+        await users.SetEnabledAsync(user.Id, enabled: false, CancellationToken.None);
         if (user.Enabled)
         {
             LogDisabled(logger, user.Id, tenantId);
         }
 
         // Always, so a repeated request completes one that failed here. Disabled first: no new session can start.
-        // Not cancelled: an aborted request must not leave the sessions of a disabled user.
         await users.EndSessionsAsync(user.Id, CancellationToken.None);
 
         return Result.Success();

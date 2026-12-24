@@ -34,13 +34,14 @@ internal sealed partial class EnableUserHandler(
             return IdentityErrors.UserNotFound;
         }
 
+        // From the first write on, not cancelled: an aborted request must not lose the log of the change.
         // A disable that failed half way left the sessions: their refresh tokens would work again.
         if (!user.Enabled)
         {
-            await users.EndSessionsAsync(user.Id, cancellationToken);
+            await users.EndSessionsAsync(user.Id, CancellationToken.None);
         }
 
-        await users.SetEnabledAsync(user.Id, enabled: true, cancellationToken);
+        await users.SetEnabledAsync(user.Id, enabled: true, CancellationToken.None);
         if (!user.Enabled)
         {
             LogEnabled(logger, user.Id, tenantId);

@@ -12,7 +12,7 @@ internal interface ITenantUsers
     /// <returns>Null when there is no such tenant, false when it is suspended.</returns>
     Task<bool?> IsTenantActiveAsync(Guid tenantId, CancellationToken cancellationToken);
 
-    /// <summary>Reads one user of a tenant:the isolation check of every operation on one user.</summary>
+    /// <summary>Reads one user of a tenant: the isolation check of every operation on one user.</summary>
     /// <param name="tenantId">Tenant of the caller.</param>
     /// <param name="userId">Id of the user.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
@@ -33,8 +33,9 @@ internal interface ITenantUsers
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Creates a pending user (no credential yet) in a tenant. When it throws, the user may stay without a tenant;
-    /// the next call with this email completes it, for any tenant.
+    /// Creates a pending user (no credential yet) in a tenant. When it throws before the user starts to join the
+    /// tenant, the user may stay without a tenant; the next call with this email completes it, for any tenant. A
+    /// failure from the join on has no such guarantee.
     /// </summary>
     /// <param name="tenantId">Tenant of the caller.</param>
     /// <param name="user">Data of the user.</param>

@@ -28,10 +28,22 @@ public sealed class DisableUserHandlerTests
         Assert.Equal(
             [("disable", user.Id), ("logout", user.Id)],
             _users.Writes.Select(write => (write.Call, write.UserId)));
-        Assert.False(_users.Writes[1].Cancellation.CanBeCanceled);
         Assert.Equal(
             enabled ? [(LogLevel.Information, $"User {user.Id} disabled in tenant {_tenantId}")] : [],
             _logger.Entries);
+    }
+
+    [Fact]
+    public async Task Handle_RequestCancelled_WritesAreNotCancelled()
+    {
+        _users.User = StubTenantDirectory.CreateUser();
+
+        await new DisableUserHandler(_users, _caller, _logger)
+            .Handle(new DisableUserCommand(_users.User.Id), new CancellationToken(canceled: true));
+
+        Assert.Equal(
+            [CancellationToken.None, CancellationToken.None],
+            _users.Writes.Select(write => write.Cancellation));
     }
 
     [Fact]
