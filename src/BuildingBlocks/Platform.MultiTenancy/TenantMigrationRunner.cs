@@ -83,9 +83,9 @@ internal sealed partial class TenantMigrationRunner<TContext>(
 
             LogDone(logger, count);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsShutdown(stoppingToken))
         {
-            // Shutdown between tenants.
+            // Shutdown during or between tenants.
         }
         catch (Exception exception)
         {
@@ -101,7 +101,7 @@ internal sealed partial class TenantMigrationRunner<TContext>(
         {
             await provisioner.EnsureAsync(tenant, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsShutdown(cancellationToken))
         {
             throw;
         }
@@ -111,6 +111,10 @@ internal sealed partial class TenantMigrationRunner<TContext>(
             errorLog.Record(new UnexpectedError(GeneralErrorCodes.Unexpected, exception) { TenantId = tenant.Id });
         }
     }
+
+    // The shared run is cancelled by the host before the stopping token of this service is.
+    private bool IsShutdown(CancellationToken stoppingToken) =>
+        stoppingToken.IsCancellationRequested || provisioner.Stopping.IsCancellationRequested;
 
     /// <summary>Empty without a directory, or when it fails.</summary>
     private async Task<IReadOnlyList<TenantInfo>> ListDirectoryAsync(CancellationToken cancellationToken)

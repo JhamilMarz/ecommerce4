@@ -115,7 +115,7 @@
     {"id": "C-052", "file": "changes/C-052-user-e2e-gaps.md", "status": "done", "depends_on": ["C-051"]},
     {"id": "C-053", "file": "changes/C-053-keycloak-test-gaps.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-054", "file": "changes/C-054-tenant-lock-timeout.md", "status": "done", "depends_on": ["C-050"]},
-    {"id": "C-055", "file": "changes/C-055-migration-stopping-token.md", "status": "todo", "depends_on": ["E05-T011"]},
+    {"id": "C-055", "file": "changes/C-055-migration-stopping-token.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-056", "file": "changes/C-056-exception-logging-tests.md", "status": "todo", "depends_on": ["C-048"]},
     {"id": "C-057", "file": "changes/C-057-no-concatenated-sql.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-058", "file": "changes/C-058-adr-workflow-drift.md", "status": "todo", "depends_on": ["E05-T011"]},

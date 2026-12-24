@@ -95,7 +95,7 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
     }
 
     [Fact]
-    public async Task Shutdown_StopsBetweenTenantsWithoutErrors()
+    public async Task Shutdown_CancelsTheTenantInFlightAndStopsWithoutErrors()
     {
         var connectionString = await SeedOldTenantsAsync();
         var errorLog = new RecordingErrorLog();
@@ -103,17 +103,12 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
         using var host = await StartAsync(connectionString, migrator, errorLog, migrateOnStartup: null);
         await migrator.Entered.WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
 
-        await host.StopAsync(Cancellation).WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
-
-        // Let the tenant in flight finish: the runner must not go on with the next ones.
-        migrator.Release();
-        await WaitForCountAsync(connectionString, $"last_migration = '{OldVersion}'", expected: 2);
-
-        // StopAsync waits only if the blocked migrator honours the stopping token. This one does not (the shared run
-        // gets no token): the runner gave up its wait and ended, so no further tenant can start.
+        // Only ApplicationStopping: the run is cancelled while the stopping token of the runner is not yet.
+        host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
         await RunnerDoneAsync(host);
+
         Assert.Equal(1, migrator.Calls);
-        Assert.Equal(2, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
+        Assert.Equal(3, await CountAsync(connectionString, $"last_migration = '{OldVersion}'"));
         Assert.Empty(errorLog.Entries);
     }
 
@@ -336,16 +331,6 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
             .ExecuteTask!
             .WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
 
-    private static async Task WaitForCountAsync(string connectionString, string where, int expected)
-    {
-        var deadline = TimeProvider.System.GetUtcNow().AddSeconds(30);
-        while (await CountAsync(connectionString, where) != expected)
-        {
-            Assert.True(TimeProvider.System.GetUtcNow() < deadline, "Timed out waiting for the tenant versions.");
-            await Task.Delay(50, Cancellation);
-        }
-    }
-
     private static Guid TenantIdFor(string key) => new(key.PadRight(16, '_')[..16].Select(c => (byte)c).ToArray());
 
     private static async Task<int> CountAsync(string connectionString, string where)
@@ -399,7 +384,7 @@ public sealed class TenantMigrationRunnerTests(PostgresFixture postgres)
             if (tenant.Key == blockKey)
             {
                 _entered.TrySetResult();
-                await _gate.Task.ConfigureAwait(false);
+                await _gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
             return await Inner!.MigrateAsync<TContext>(tenant, cancellationToken);

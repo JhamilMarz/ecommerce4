@@ -8,7 +8,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Platform.Testing;
 using Platform.Web.ErrorLog;
@@ -101,7 +103,9 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
     public async Task CancelledWaiter_DoesNotBreakTheOtherWaiters()
     {
         var migrator = new GatedMigrator();
-        var provisioner = new TenantSchemaProvisioner<NotesDbContext>(migrator);
+        var provisioner = new TenantSchemaProvisioner<NotesDbContext>(
+            migrator,
+            new ApplicationLifetime(NullLogger<ApplicationLifetime>.Instance));
         var tenant = new TenantInfo(TenantIdFor("acme"), "acme");
         using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
 
@@ -119,7 +123,50 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
         await provisioner.EnsureAsync(tenant, Cancellation);
 
         Assert.Equal(1, migrator.Calls);
-        Assert.False(migrator.TokenCanBeCancelled);
+        Assert.False(migrator.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task HostStopping_CancelsTheSharedRunAndALaterCallStartsANewOne()
+    {
+        var connectionString = await postgres.CreateDatabaseAsync(Cancellation);
+        await using var host = await StartAsync(connectionString);
+        var tenant = new TenantInfo(TenantIdFor("acme"), "acme");
+
+        // Plays a stuck lock holder: the run of the real migrator waits for the schema lock without time limit.
+        await using var holder = new NpgsqlConnection(connectionString);
+        await holder.OpenAsync(Cancellation);
+        await using var lockCommand = new NpgsqlCommand(
+            $"SELECT pg_advisory_lock({TenantSchemaMigrator.SchemaLockNamespace}, hashtext('{tenant.Schema}'))",
+            holder);
+        await lockCommand.ExecuteNonQueryAsync(Cancellation);
+
+        var first = host.Provisioner.EnsureAsync(tenant, Cancellation);
+        var second = host.Provisioner.EnsureAsync(tenant, Cancellation);
+        await WaitForLockWaiterAsync(connectionString);
+
+        host.StopApplication();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(30), Cancellation));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(30), Cancellation));
+        Assert.True(first.IsCompleted);
+        Assert.Equal(1, host.Migrator.Calls);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => host.Provisioner.EnsureAsync(tenant, Cancellation).WaitAsync(TimeSpan.FromSeconds(30), Cancellation));
+        Assert.Equal(2, host.Migrator.Calls);
+    }
+
+    private static async Task WaitForLockWaiterAsync(string connectionString)
+    {
+        var deadline = TimeProvider.System.GetUtcNow().AddSeconds(30);
+        while (await ScalarAsync(
+            connectionString,
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") != "1")
+        {
+            Assert.True(TimeProvider.System.GetUtcNow() < deadline, "Timed out waiting for the run to wait for the lock.");
+            await Task.Delay(50, Cancellation);
+        }
     }
 
     private static async Task<TestApp> StartAsync(string connectionString, TimeSpan? delay = null, bool failFirst = false)
@@ -193,6 +240,11 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
 
         public RecordingErrorLog ErrorLog { get; } = errorLog;
 
+        public TenantSchemaProvisioner<NotesDbContext> Provisioner =>
+            host.Services.GetRequiredService<TenantSchemaProvisioner<NotesDbContext>>();
+
+        public void StopApplication() => host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+
         public Task<HttpResponseMessage> GetAsync(string? tenantKey)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/");
@@ -220,7 +272,7 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public bool TokenCanBeCancelled { get; private set; }
+        public CancellationToken Token { get; private set; }
 
         public Task Entered => _entered.Task;
 
@@ -230,7 +282,7 @@ public sealed class TenantSchemaProvisioningTests(PostgresFixture postgres)
             where TContext : DbContext
         {
             Interlocked.Increment(ref _calls);
-            TokenCanBeCancelled = cancellationToken.CanBeCanceled;
+            Token = cancellationToken;
             _entered.TrySetResult();
             await _gate.Task.ConfigureAwait(false);
             return true;
