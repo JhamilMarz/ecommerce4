@@ -124,7 +124,7 @@ The owner only intervenes on `blocked` and `approval`, and can stop a run at any
 | `run.py --stop` from another terminal, or first Ctrl+C | the current task goes to its normal end (commit, approval or block), no other task starts, exit code as without the stop |
 | `run.py --stop --now`, or second Ctrl+C | the agent or the gate ends with its child processes, the attempt is undone as for the plan limit, the task is `todo`, exit code 130 |
 
-- An immediate stop during `--resume` keeps the changes, the failure file and the status `blocked`. During a commit it waits for the commit. `--approve` is one task: its first Ctrl+C stops at once.
+- An immediate stop during `--resume` keeps the changes, the failure file and the status `blocked`; the findings of the interrupted run are added to the file, also after the plan limit or an error. During a commit it waits for the commit. `--approve` is one task: its first Ctrl+C stops at once.
 - A run holds a lock on `orchestrator.lock` in the git directory, with its process id. A second run in the repository is refused; `--stop` signals the holder (`SIGUSR1`, with `--now` `SIGTERM`). A free lock means that no run is active, so an old file never matters.
 - Git and, under `run.py`, the gate commands run in their own sessions, so Ctrl+C does not reach them; `gate.py` started by hand stops at the first one.
 
@@ -151,11 +151,12 @@ continue:  like --resume, so the implementer runs only when the gate or a review
 ```
 - The fix task has `fixes: <id>` in the front matter, model `sonnet`, and the files of the blockers as `Context` and `Allowed paths`. Files in `tests/Platform.Architecture.Tests/` give a [rules task](#rules-task), with that folder as allowed path. The text of every blocker and the gate output are quoted as data; lines that look like a secret are left out. Long blockers are cut to keep the task file within its limit, but none is left out.
 - The owner fixes it, as for any `blocked` task, and the output says why, when one of the files (the output names it) is in `.claude/`, `orchestrator/`, `.github/`, `deploy/`, `docs/adr/` or `backlog/`, is a `CLAUDE.md` or a hidden file, or is not a regular file of the last commit; when it decides how the gate builds, analyzes or tests, in any folder (`BannedSymbols*.txt`, `global.json`, `*.props`, `*.targets`, `*.rsp`, `*.globalconfig`, `*.ruleset`, `*.runsettings`, `*.slnx`), because the fix could weaken the gate that then passes it; when the blockers name more than 5 files; when they name files in `tests/Platform.Architecture.Tests/` and outside it, because no task may change both; when the task may change the index, the inbox or the metrics; when the task is itself a fix, or already had one in this run.
-- The fix counts for `--max-tasks`, `--max-cost`, metrics and inbox like any other task. With `--once` it belongs to the task it unblocks. The first task gets no `blocked` metrics line while it is set aside.
+- The fix counts for `--max-tasks`, `--max-cost`, metrics and inbox like any other task. With `--once` it belongs to the task it unblocks. The first task gets no `blocked` metrics line while its fix can still finish it. When the fix is `blocked` or the changes conflict, it gets one (step `blocker fix`); after a conflict it waits in `backlog/.metrics-pending.jsonl` for the next task, so the working tree stays clean.
+- A `--resume` of the first task that is halted after the fix (limits, first Ctrl+C) prints `Stopping: <reason>` and exits as `run.py` does.
 - Plan limit or stop during the fix: only the fix is undone. The next `run.py` finishes both tasks before it starts another one; `--resume <id>` of the first task does the same.
 - The fix fails: it is `blocked` with its changes in the working tree, and those of the first task stay in the reference. Solve it, `--resume` the fix, then the first task (or `run.py`).
 - The changes do not merge with the last commit: nothing is touched and the output has the `git cherry-pick --no-commit` command to put them back by hand, then `--resume <id>`.
-- Every run ends with where the changes set aside are and the command that finishes them. `git show refs/orchestrator/<id>` shows them.
+- Every run ends with where the changes set aside are and the command that finishes them. `git show refs/orchestrator/<id>` shows them. After a crash during the fix or while the changes are put back, the working tree has partial changes and no failure file: the output says to discard them first (`git restore`, `git clean`), as the originals are in the reference.
 
 ## Models, effort and limits
 Usage comes from the owner's Claude Pro plan (5-hour and weekly limits). Constants: `orchestrator/agents.py`.

@@ -681,6 +681,19 @@ def _read_failure(content: bytes) -> tuple[str, list[dict[str, str]]]:
     return body.partition(f"\n{REPORT_HEADING}\n")[2].strip(), findings
 
 
+def _with_findings(content: bytes, findings: list[dict[str, str]]) -> bytes:
+    """Return the failure file with the findings that it does not have yet."""
+    kept = _read_failure(content)[1]
+    new = [finding for finding in findings if finding not in kept]
+    if not new:
+        return content
+    if not content.endswith(b"\n"):
+        content += b"\n"
+    if f"\n{FINDINGS_HEADING}\n".encode() not in content:
+        content += f"\n{FINDINGS_HEADING}\n\n".encode()
+    return content + _json_lines(new)
+
+
 def _print_summary(root: Path) -> None:
     entries = backlog.load_index(root / "backlog")
     labels = {
@@ -790,11 +803,12 @@ def _run_task(
 ) -> Outcome:
     """Run one task to its commit, approval or block; `kept` has the findings of the blocked task it resumes.
 
+    What this run finds is added to `kept`, so that the caller has it also when the run is interrupted.
     `fixed` has the tasks that already used their automatic fix of a blocker in this run.
     """
     backlog.set_status(task.id, "doing", root / "backlog")
     totals.groups.add(efficiency.group_of(task.id))
-    findings = list(kept or [])
+    findings = [] if kept is None else kept
     records: list[dict] = []
     # Read before the agents run: what they write to this ignored file is not checked, so it is discarded.
     pending = _read(root / PENDING_METRICS)
@@ -865,7 +879,8 @@ def _continue(task: Task, workers: Workers, root: Path, totals: Totals, fixed: s
     except BaseException as error:
         # With the changes set aside, the working tree may be incomplete, and the file would say that it is not.
         if _set_aside_of(task.id, root) is None:
-            _restore(failure_file, content)
+            # The changes of this run stay, so what it found must stay too.
+            _restore(failure_file, None if content is None else _with_findings(content, findings))
         backlog.set_status(task.id, "blocked", root / "backlog")
         if isinstance(error, StopNow):
             print(f"{task.id}: stopped, the changes are kept and the task is still blocked")
@@ -889,6 +904,18 @@ def _next_set_aside(root: Path) -> blocker.SetAside | None:
     return None
 
 
+def _record_blocked(item: blocker.SetAside, name: str, root: Path) -> None:
+    """Append the `blocked` metrics line of a task that stays set aside to `name`, unless it has one.
+
+    The task got none when it was set aside, because its fix could still finish it.
+    """
+    line = {"task": item.task_id, "role": "orchestrator", "outcome": "blocked", "step": "blocker fix"}
+    line["fix"] = item.fix_id
+    recorded = (_read(root / METRICS) or b"") + (_read(root / PENDING_METRICS) or b"")
+    if _json_lines([line]) not in recorded:
+        _append(name, [line], root)
+
+
 def _finish_set_aside(
     item: blocker.SetAside,
     workers: Workers,
@@ -910,6 +937,10 @@ def _finish_set_aside(
             return Outcome.SET_ASIDE
         outcome = _start(backlog.load_task(root / "backlog" / fix["file"]), workers, root, totals, fixed)
         if outcome is not Outcome.DONE:
+            # Not when the fix waits for an approval: it has not failed.
+            statuses = {entry["id"]: entry["status"] for entry in backlog.load_index(root / "backlog")}
+            if statuses.get(item.fix_id) == "blocked":
+                _record_blocked(item, METRICS, root)
             return outcome
         if halted():
             return Outcome.SET_ASIDE
@@ -919,6 +950,8 @@ def _finish_set_aside(
     except OrchestratorError as error:
         print(f"{task.id}: cannot put its changes back on the last commit: {error}")
         print(f"To do it by hand: git cherry-pick --no-commit {item.reference}, solve the conflicts, git reset")
+        # The working tree stays clean; the next task moves the line to the metrics.
+        _record_blocked(item, PENDING_METRICS, root)
         return Outcome.STOPPED
     blocker.put_back(item, tree, _failure_name(task.id), root, git)
     print(f"{task.id}: its changes are back in the working tree", flush=True)
@@ -931,11 +964,21 @@ def _print_set_aside(root: Path) -> None:
     # An index that cannot be read is already the error of the run; it is not read again without a need.
     statuses = {entry["id"]: entry["status"] for entry in backlog.load_index(root / "backlog")} if items else {}
     command = "python3 orchestrator/run.py --resume"
+    changes = changed_files(root) if items else []
+    # A failure file says that the changes are those of a blocked task, which must not be discarded.
+    partial = bool(changes) and not any(path.endswith(".failure.md") for path in changes)
     for item in items:
         if statuses.get(item.task_id) != "blocked":
             print(f"{item.task_id}: old changes are in {item.reference}; to delete: git update-ref -d {item.reference}")
             continue
         print(f"{item.task_id}: its changes and its failure file are set aside in {item.reference}")
+        if partial:
+            print(
+                "First discard the partial changes in the working tree (save any work of your own): "
+                "git restore --source=HEAD --staged --worktree . and git clean -d --force"
+            )
+            print(f"The originals of {item.task_id} are in {item.reference}; then run: {command} {item.task_id}")
+            continue
         match statuses.get(item.fix_id):
             case "todo":
                 print(f"To finish {item.fix_id} and {item.task_id}, run: {command} {item.task_id}")
@@ -1034,10 +1077,13 @@ def resume(
     except (StopNow, UsageLimitReached) as error:
         _print_totals(totals, root)
         return STOP_EXIT_CODE if isinstance(error, StopNow) else LIMIT_EXIT_CODE
+    # Halted between the fix and the task: not a failure, as in `run`.
+    if outcome is Outcome.SET_ASIDE:
+        print(f"Stopping: {halted()}")
     _print_totals(totals, root)
     if stop.now:
         return STOP_EXIT_CODE
-    return 0 if outcome is Outcome.DONE else 1
+    return 1 if outcome is Outcome.STOPPED else 0
 
 
 def approve(task_id: str, run_gate: Gate, root: Path, confirm: Callable[[str], bool]) -> int:

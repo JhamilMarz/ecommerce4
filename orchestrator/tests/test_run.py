@@ -1220,6 +1220,19 @@ class RunTests(RunTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.inbox("HEAD"), [self.finding()])
 
+    def test_should_keep_findings_of_interrupted_resume_in_failure_file(self):
+        self.block()
+        report = self.report()
+        limit = AgentResult(False, "You've hit your limit · resets 3pm", None, (), True)
+        # The reviewer finds something, then the implementer hits the limit.
+        code, _ = self.resume([lambda: limit], [GREEN], [NOTED.replace("true", "false")])
+        self.assertEqual(code, 2)
+        self.assertTrue(self.report().startswith(report))
+        self.assertEqual(self.report().count('"stale comment"'), 1)
+        code, _ = self.resume(gates=[GREEN], reviews=[APPROVED])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.inbox("HEAD"), [self.finding(), self.finding("reviewer", "review-note", "stale comment", "")])
+
     def test_should_call_implementer_when_resumed_task_with_blocker_fails_gate(self):
         self.run_main([self.blocking()], [RED])
         self.prompts.clear()

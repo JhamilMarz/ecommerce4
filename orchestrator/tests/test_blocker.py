@@ -440,6 +440,51 @@ class BlockerTests(RunTestCase):
         self.assert_set_aside()
         self.assertEqual(self.status_of()["C-001"], "todo")
 
+    def blocked_lines(self, name="backlog/metrics.jsonl"):
+        lines = [json.loads(line) for line in (self.root / name).read_text().splitlines()]
+        return [line["task"] for line in lines if line["outcome"] == "blocked"]
+
+    def test_should_say_why_and_succeed_when_resume_is_halted_after_fix(self):
+        self.interrupt_fix()
+        arguments = ["--resume", "X-1", "--max-tasks", "1"]
+        code, output = self.run_main([self.fix()], [GREEN], [APPROVED], arguments=arguments)
+        self.assertEqual(code, 0, output)
+        self.assertIn("Stopping: 1 tasks committed, the limit is 1", output)
+        self.assert_set_aside()
+
+    def test_should_say_to_discard_partial_changes_after_crash_during_fix(self):
+        def crash():
+            self.write(CAUSE, "partial")
+            raise RuntimeError("crash")
+
+        with self.assertRaisesRegex(RuntimeError, "crash"):
+            self.interrupt_fix(crash)
+        code, output = self.run_main(arguments=["--resume", "X-1"])
+        self.assertEqual(code, 1)
+        self.assertIn("First discard the partial changes", output)
+        self.assertIn(f"The originals of X-1 are in {REFERENCE}", output)
+
+        # What the output tells the owner to do.
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", ".")
+        self.git("clean", "-q", "-d", "--force")
+        code, output = self.run_main([self.fix()], [GREEN] * 2, [APPROVED] * 2, arguments=["--resume", "X-1"])
+        self.assertEqual(code, 0, output)
+        self.assert_finished()
+
+    def test_should_record_task_as_blocked_once_when_its_fix_fails(self):
+        actions = [self.report_blockers(), self.fix(), self.fix()]
+        self.run_main(actions, [RED, GREEN], [REJECTED], arguments=[])
+        self.assertEqual(self.blocked_lines(), ["C-001", "X-1"])
+
+    def test_should_record_task_as_blocked_once_when_its_changes_conflict(self):
+        self.interrupt_fix()
+        self.write("src/new.txt", "work of the owner")
+        self.commit()
+        self.run_main([self.fix()], [GREEN], [APPROVED], arguments=[])
+        self.run_main(arguments=[])
+        self.assertEqual(self.blocked_lines(run.PENDING_METRICS), ["X-1"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_should_fix_blocker_that_resumed_task_reports(self):
         self.run_main([lambda: AgentResult(False, "exit code 1")])
         actions = [self.report_blockers(), self.fix()]
