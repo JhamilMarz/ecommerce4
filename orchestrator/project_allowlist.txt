@@ -1,0 +1,2 @@
+# Settings of a `.csproj` that turn a check off and are needed. One per line: `path setting reason`.
+# Settings: NoWarn, TreatWarningsAsErrors, NuGetAuditSuppress, AllowUnsafeBlocks.

@@ -1,16 +1,27 @@
-"""Cheap repository checks run by the gate: context sizes and likely secrets. Standard library only."""
+"""Cheap repository checks run by the gate: context sizes, project settings and likely secrets. Standard library only."""
 
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT_CLAUDE_MAX_LINES = 80
 MODULE_CLAUDE_MAX_LINES = 40
 TASK_MAX_LINES = 60
 MAX_SCANNED_BYTES = 1_000_000
 ALLOWLIST = Path(__file__).resolve().parent / "secret_allowlist.txt"
+PROJECT_ALLOWLIST = Path(__file__).resolve().parent / "project_allowlist.txt"
+
+# Settings of a project file that turn checks off, with the one value that keeps them on; None: no value does.
+# MSBuild reads names and these values in any letter case.
+PROJECT_SETTINGS = {
+    "NoWarn": None,
+    "TreatWarningsAsErrors": "true",
+    "NuGetAuditSuppress": None,
+    "AllowUnsafeBlocks": "false",
+}
 
 SECRET_PATTERNS = (
     ("private key header", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
@@ -41,8 +52,52 @@ def _has_unclosed_fence(path: Path) -> bool:
     return fences % 2 == 1
 
 
-def check_context(root: Path) -> tuple[bool, list[str]]:
-    """Fail when CLAUDE.md or todo task files exceed their line limits, or a CLAUDE.md has an unclosed fence."""
+def _disabling_settings(data: bytes) -> list[str]:
+    """Return the `PROJECT_SETTINGS` that a project file uses, as elements or as attributes of an item."""
+    names = {name.lower(): name for name in PROJECT_SETTINGS}
+    found = set()
+    for element in ElementTree.fromstring(data).iter():
+        # Old project files have an XML namespace: `{uri}NoWarn`.
+        values = [(element.tag.rsplit("}", 1)[-1], element.text or ""), *element.attrib.items()]
+        for key, value in values:
+            name = names.get(key.lower())
+            if name and value.strip().lower() != PROJECT_SETTINGS[name]:
+                found.add(name)
+    return sorted(found)
+
+
+def load_project_allowlist(path: Path = PROJECT_ALLOWLIST) -> set[tuple[str, str]]:
+    """Lines are `path setting reason`, and one without a reason allows nothing; `#` starts a comment line."""
+    if not path.is_file():
+        return set()
+    entries = (line.split() for line in path.read_text(encoding="utf-8").splitlines())
+    return {(entry[0], entry[1]) for entry in entries if len(entry) > 2 and not entry[0].startswith("#")}
+
+
+def _project_findings(root: Path, allowed: set[tuple[str, str]]) -> list[str]:
+    findings = []
+    for name in _candidate_files(root):
+        path = root / name
+        if not name.lower().endswith(".csproj") or not path.is_file():
+            continue
+        try:
+            settings = _disabling_settings(path.read_bytes())
+        except (ElementTree.ParseError, ValueError, LookupError):
+            findings.append(f"{name}: not readable XML, so its settings cannot be checked")
+            continue
+        findings.extend(
+            f"{name}: {setting} turns a check off; remove it, or the owner lists it in {PROJECT_ALLOWLIST.name}"
+            for setting in settings
+            if (name, setting) not in allowed
+        )
+    return findings
+
+
+def check_context(root: Path, allowlist: set[tuple[str, str]] | None = None) -> tuple[bool, list[str]]:
+    """Fail when CLAUDE.md or todo task files exceed their line limits, or a CLAUDE.md has an unclosed fence.
+
+    Fail also when a project file turns a check off and the allowlist does not have that use.
+    """
     candidates: list[tuple[Path, int]] = []
     if (root / "CLAUDE.md").is_file():
         candidates.append((root / "CLAUDE.md", ROOT_CLAUDE_MAX_LINES))
@@ -63,6 +118,7 @@ def check_context(root: Path) -> tuple[bool, list[str]]:
             findings.append(f"{name}: {count} lines, maximum {maximum}")
         if path.name == "CLAUDE.md" and _has_unclosed_fence(path):
             findings.append(f"{name}: unclosed code fence (odd count of lines starting with ```)")
+    findings.extend(_project_findings(root, load_project_allowlist() if allowlist is None else allowlist))
     return not findings, findings
 
 

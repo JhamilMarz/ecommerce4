@@ -170,6 +170,7 @@ class BlockerTests(RunTestCase):
         protected += ["Directory.Build.props", "tests/Directory.Build.props", "Directory.Packages.props"]
         protected += ["Directory.Build.targets", "src/Directory.Build.targets", "Directory.Build.rsp"]
         protected += ["src/a.globalconfig", "src/a.ruleset", "tests/a.runsettings"]
+        protected += ["nuget.config", "NuGet.Config", "src/NUGET.CONFIG"]
         allowed = [CAUSE, "src/a.csproj", "src/Props.cs", "src/a.props.cs", "docs/a.md"]
         for name in protected + allowed[1:]:
             self.write(name, "x")

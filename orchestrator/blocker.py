@@ -22,7 +22,8 @@ REFERENCES = "refs/orchestrator/"
 OWNER_FOLDERS = (".claude/", ".github/", "backlog/", "deploy/", "docs/adr/", "orchestrator/")
 # What decides how the gate builds, analyzes and tests, in any folder: a fix could weaken the gate that then passes it.
 CHECK_FILES = re.compile(
-    r"BannedSymbols.*\.txt|global\.json|.+\.(props|targets|rsp|globalconfig|ruleset|runsettings|slnx)", re.IGNORECASE
+    r"BannedSymbols.*\.txt|global\.json|nuget\.config|.+\.(props|targets|rsp|globalconfig|ruleset|runsettings|slnx)",
+    re.IGNORECASE,
 )
 # Without the characters that `Allowed paths` reads as a wildcard, a list or a note.
 PLAIN_PATH = re.compile(r"[\w@+./-]+", re.ASCII)

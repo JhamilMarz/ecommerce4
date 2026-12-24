@@ -88,6 +88,68 @@ class ContextTests(ChecksTestCase):
         self.assertEqual((True, []), checks.check_context(self.root))
 
 
+class ProjectSettingsTests(ChecksTestCase):
+    def project(self, body: str, name: str = "src/A/A.csproj") -> None:
+        self.write(name, f'<Project Sdk="Microsoft.NET.Sdk">{body}</Project>')
+
+    def scan(self, allowlist: set[tuple[str, str]] | None = None) -> list[str]:
+        return checks.check_context(self.root, allowlist or set())[1]
+
+    def finding(self, setting: str, name: str = "src/A/A.csproj") -> str:
+        return f"{name}: {setting} turns a check off; remove it, or the owner lists it in project_allowlist.txt"
+
+    def test_should_fail_when_project_turns_a_check_off(self):
+        cases = [
+            ("<PropertyGroup><NoWarn>CA2100</NoWarn></PropertyGroup>", "NoWarn"),
+            ('<ItemGroup><PackageReference Include="A" NoWarn="NU1701" /></ItemGroup>', "NoWarn"),
+            ('<ItemGroup><PackageReference Include="A"><NoWarn>NU1701</NoWarn></PackageReference></ItemGroup>', "NoWarn"),
+            ("<PropertyGroup><TreatWarningsAsErrors>false</TreatWarningsAsErrors></PropertyGroup>",
+             "TreatWarningsAsErrors"),
+            ("<PropertyGroup><treatwarningsaserrors> False </treatwarningsaserrors></PropertyGroup>",
+             "TreatWarningsAsErrors"),
+            ('<ItemGroup><NuGetAuditSuppress Include="https://example.test/a" /></ItemGroup>', "NuGetAuditSuppress"),
+            ("<PropertyGroup><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>", "AllowUnsafeBlocks"),
+            ("<PropertyGroup><AllowUnsafeBlocks>$(Unsafe)</AllowUnsafeBlocks></PropertyGroup>", "AllowUnsafeBlocks"),
+        ]  # fmt: skip
+        for body, setting in cases:
+            with self.subTest(body=body):
+                self.project(body)
+                self.assertEqual([self.finding(setting)], self.scan())
+
+    def test_should_pass_when_settings_keep_checks_on_or_are_comments(self):
+        self.project(
+            "<!-- <NoWarn>CA2100</NoWarn> --><PropertyGroup><TreatWarningsAsErrors>True</TreatWarningsAsErrors>"
+            "<AllowUnsafeBlocks>false</AllowUnsafeBlocks></PropertyGroup>"
+        )
+        self.assertEqual([], self.scan())
+
+    def test_should_check_any_project_file_with_namespace_and_byte_order_mark(self):
+        text = '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><NoWarn>1</NoWarn></Project>'
+        self.write("tests/B/B.CSPROJ", text.encode("utf-8-sig"))
+        self.assertEqual([self.finding("NoWarn", "tests/B/B.CSPROJ")], self.scan())
+
+    def test_should_fail_when_project_file_is_not_readable(self):
+        self.write("src/A/A.csproj", "<Project>")
+        self.assertEqual(["src/A/A.csproj: not readable XML, so its settings cannot be checked"], self.scan())
+
+    def test_should_allow_only_the_listed_setting_of_the_listed_file(self):
+        body = "<PropertyGroup><NoWarn>1</NoWarn><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>"
+        self.project(body)
+        self.project(body, "src/B/B.csproj")
+        expected = [
+            self.finding("AllowUnsafeBlocks"),
+            self.finding("AllowUnsafeBlocks", "src/B/B.csproj"),
+            self.finding("NoWarn", "src/B/B.csproj"),
+        ]
+        self.assertEqual(expected, self.scan({("src/A/A.csproj", "NoWarn")}))
+
+    def test_should_read_only_allowlist_entries_with_a_reason(self):
+        path = self.root / "allow.txt"
+        path.write_text("# a b c\n\na.csproj NoWarn generated code\nb.csproj NoWarn\n", encoding="utf-8")
+        self.assertEqual({("a.csproj", "NoWarn")}, checks.load_project_allowlist(path))
+        self.assertEqual(set(), checks.load_project_allowlist(self.root / "missing.txt"))
+
+
 class SecretTests(ChecksTestCase):
     def scan(self, allowlist: set[str] | None = None) -> list[str]:
         return checks.check_secrets(self.root, allowlist or set())[1]
