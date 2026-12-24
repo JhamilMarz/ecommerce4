@@ -22,6 +22,7 @@ class RulesCheckTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.trees = []
+        self.runs = []
         self.git("init", "-q")
         for name, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
             self.git("config", name, value)
@@ -51,6 +52,7 @@ class RulesCheckTests(unittest.TestCase):
         folder = directory / RULES_FOLDER
         self.trees.append(directory)
         self.files = {str(path.relative_to(folder)): path.read_text() for path in folder.rglob("*") if path.is_file()}
+        self.runs.append(self.files)
         return self.dotnet_test(directory)
 
     def dotnet_test(self, directory):
@@ -60,7 +62,8 @@ class RulesCheckTests(unittest.TestCase):
         if "syntax error" in rules:
             return 1, f"{directory}/{RULES_FOLDER}Rules.cs(1,1): error CS1002: ; expected [{directory}/Tests.csproj]"
         lines, code = [], 0
-        for test in self.files["RulesTests.cs"].split():
+        tests = [text for name, text in sorted(self.files.items(), reverse=True) if name.endswith("Tests.cs")]
+        for test in dict.fromkeys("\n".join(tests).split()):
             if test in rules.split():
                 lines.append(f"  Passed T.Should_Detect_{test} [1 ms]")
             else:
@@ -100,12 +103,54 @@ class RulesCheckTests(unittest.TestCase):
             "Fixtures/Modules.cs": "old fixture",
             "Tests.csproj": "<Project />",
         }
-        self.assertEqual(self.files, expected)
+        self.assertEqual(self.runs[1], expected)
+        of_task = {"RulesTests.cs": "Alpha\nBeta\nGamma\nDelta\n", "MoreRulesTests.cs": "Delta\n"}
+        self.assertEqual(self.runs[2], expected | of_task | {"Fixtures/Modules.cs": "new fixture"})
+
+    def test_should_not_run_the_tests_again_when_tests_and_fixtures_are_unchanged(self):
+        self.write("Rules.cs", "Alpha\nBeta\nGamma\n")
+        passed, lines = self.check()
+        self.assertTrue(passed, lines)
+        self.assertEqual(len(self.runs), 2)
+
+    def test_should_fail_when_task_removes_a_test(self):
+        self.write("RulesTests.cs", "Alpha\n")
+        passed, lines = self.check()
+        self.assertFalse(passed)
+        expected = ["Tests of the last commit are missing from the tests of the task:", "T.Should_Detect_Beta"]
+        self.assertEqual(lines, expected)
+
+    def test_should_fail_when_task_removes_a_test_file(self):
+        (self.root / RULES_FOLDER / "RulesTests.cs").unlink()
+        self.write("OtherTests.cs", "Beta\n")
+        passed, lines = self.check()
+        self.assertFalse(passed)
+        self.assertEqual(lines[1:], ["T.Should_Detect_Alpha"])
+
+    def test_should_pass_when_tests_move_to_another_file(self):
+        (self.root / RULES_FOLDER / "RulesTests.cs").rename(self.root / RULES_FOLDER / "MovedTests.cs")
+        passed, lines = self.check()
+        self.assertTrue(passed, lines)
+        self.assertNotIn("RulesTests.cs", self.runs[2])
+
+    def test_should_fail_when_a_test_of_the_task_fails(self):
+        self.write("RulesTests.cs", "Alpha\nBeta\nGamma\n")
+        passed, lines = self.check()
+        self.assertFalse(passed)
+        self.assertEqual(lines[:2], ["The tests of the task fail:", "Failed T.Should_Detect_Gamma [1 ms]"])
+
+    def test_should_fail_when_task_removes_a_fixture(self):
+        (self.root / RULES_FOLDER / "Fixtures/Modules.cs").unlink()
+        passed, lines = self.check()
+        self.assertFalse(passed)
+        expected = ["Fixture files of the last commit were removed:", f"{RULES_FOLDER}Fixtures/Modules.cs"]
+        self.assertEqual(lines, expected)
+        self.assertEqual(self.trees, [])
 
     def test_should_fail_when_rule_is_relaxed_together_with_its_test_and_fixture(self):
         self.write("Rules.cs", "Alpha\n")
         self.write("RulesTests.cs", "Alpha\n")
-        (self.root / RULES_FOLDER / "Fixtures/Modules.cs").unlink()
+        self.write("Fixtures/Modules.cs", "new fixture")
         passed, lines = self.check()
         self.assertFalse(passed)
         expected = ["Failed T.Should_Detect_Beta [1 ms]", "     Assert.Equal() Failure"]
