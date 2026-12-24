@@ -881,6 +881,26 @@ class RunTests(RunTestCase):
     def outcomes_of(self, lines):
         return [(line["role"], line["outcome"]) for line in lines]
 
+    def fail_unexpectedly(self):
+        raise RuntimeError("boom")
+
+    def test_should_record_error_when_agent_fails_unexpectedly(self):
+        with self.assertRaises(RuntimeError):
+            self.run_main([self.fail_unexpectedly])
+        self.assertEqual(self.outcomes_of(self.pending()), [("implementer", "error")])
+
+    def test_should_record_error_when_gate_fails_unexpectedly(self):
+        with self.assertRaises(RuntimeError):
+            self.run_main([self.metered()], [self.fail_unexpectedly])
+        self.assertEqual(self.outcomes_of(self.pending()), [("implementer", "error")])
+
+    def test_should_leave_closed_stream_unwrapped(self):
+        with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+            with run._output_may_close():
+                self.assertIsNone(sys.stdout)
+                self.assertIsNone(sys.stderr)
+                print("dropped")
+
     def test_should_record_no_line_when_stopped_before_agent_starts(self):
         self.format_index()
         full_diff = run.full_diff

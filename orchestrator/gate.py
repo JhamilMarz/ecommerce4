@@ -4,6 +4,7 @@ Usage: python3 orchestrator/gate.py [--cpus N]
 """
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -11,7 +12,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -47,17 +49,44 @@ class GateResult(NamedTuple):
     flaky: tuple[str, ...] = ()  # Tests that failed and then passed when they ran again.
 
 
+@contextlib.contextmanager
+def signals_deferred() -> Iterator[None]:
+    """Run a block that no signal handler interrupts; the signals that arrived are raised again after it.
+
+    Not with a signal mask, which the processes started in the block would inherit.
+    """
+    received: list[int] = []
+    handlers = {}
+    try:
+        # Only the main thread gets signals and may change their handlers.
+        if threading.current_thread() is threading.main_thread():
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                handler = signal.getsignal(number)
+                # An ignored signal stays ignored, also by the processes started here.
+                if callable(handler):
+                    handlers[number] = handler
+                    signal.signal(number, lambda received_number, _: received.append(received_number))
+        yield
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+        for number in received:
+            signal.raise_signal(number)
+
+
 def stop_group(process: subprocess.Popen) -> None:
     """Stop a process that leads its own session, together with the commands it started."""
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, signal_number)
-            process.wait(STOP_SECONDS)
-        except ProcessLookupError:
-            break
-        except subprocess.TimeoutExpired:
-            continue
-    process.wait()
+    # A stop of the owner waits: it must not leave a process that ignores SIGTERM running.
+    with signals_deferred():
+        for signal_number in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(process.pid, signal_number)
+                process.wait(STOP_SECONDS)
+            except ProcessLookupError:
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        process.wait()
 
 
 def _command_environment() -> dict[str, str]:
@@ -69,22 +98,25 @@ def run_in_own_session(command: list[str], directory: Path) -> tuple[int, str]:
     """Like `run_command`, for `run.py`: Ctrl+C does not reach the command, an exception ends it with its children."""
     # A file instead of a pipe: a process that keeps a pipe open would block the read.
     with tempfile.TemporaryFile() as output:
+        process = None
         try:
-            process = subprocess.Popen(
-                command,
-                cwd=directory,
-                env=_command_environment(),
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        except OSError as error:
-            return 127, f"Cannot run {command[0]}: {error}"
-        try:
+            # A stop during the start is raised once `process` is set, so that the command can be ended.
+            with signals_deferred():
+                process = subprocess.Popen(
+                    command,
+                    cwd=directory,
+                    env=_command_environment(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
             code = process.wait()
-        except BaseException:
-            stop_group(process)
+        except BaseException as error:
+            if process is not None:
+                stop_group(process)
+            elif isinstance(error, OSError):
+                return 127, f"Cannot run {command[0]}: {error}"
             raise
         output.seek(0)
         return code, output.read().decode(errors="replace")

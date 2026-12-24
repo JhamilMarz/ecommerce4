@@ -152,6 +152,8 @@ def _failed_runs(lines: list[dict]) -> str:
 
 def summary(directory: Path, groups: set[str]) -> str:
     """Return the rows of these groups, without the failed runs; empty when none has metrics."""
+    if not groups:
+        return ""
     loaded, done = _load_groups(directory)
     rows = [_row(group, loaded[group], done) for group in sorted(groups & loaded.keys())]
     return f"Efficiency ({NOTE}):\n{_table(rows)}" if rows else ""

@@ -186,13 +186,15 @@ class _Output:
 @contextlib.contextmanager
 def _output_may_close() -> Iterator[None]:
     """No write to stdout or stderr raises, so a commit or an undo never depends on who reads them."""
-    output, errors = _Output(sys.stdout), _Output(sys.stderr)
+    # A stream closed before the start (`2>&-`) is None, which `print` already skips.
+    output, errors = (None if stream is None else _Output(stream) for stream in (sys.stdout, sys.stderr))
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
         try:
             yield
         finally:
-            output.flush()
-            errors.flush()
+            for stream in (output, errors):
+                if stream is not None:
+                    stream.flush()
 
 
 def _announce(message: str) -> None:
@@ -396,6 +398,9 @@ def _metered(
             raise
         except StopNow:
             records.append({**line, "outcome": "interrupted"})
+            raise
+        except Exception:
+            records.append({**line, "outcome": "error"})
             raise
         # A failed run has a line even without usage numbers.
         if result.metrics is not None or not result.completed:
@@ -815,7 +820,8 @@ def _run_task(
     try:
         failure = complete(task, agent, reviewer, run_gate, check_rules, root, findings, records, resumed)
     except BaseException as error:
-        _settle(records, "interrupted")
+        # The runs stopped by the usage limit already have their outcome.
+        _settle(records, "interrupted" if isinstance(error, StopNow | KeyboardInterrupt) else "error")
         _restore(root / PENDING_METRICS, pending)
         _append(PENDING_METRICS, records, root)
         # A resumed task keeps its changes: they are the work of an earlier run.

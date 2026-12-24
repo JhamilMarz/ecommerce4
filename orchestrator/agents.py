@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from backlog import EFFORTS, Task
-from gate import DOTNET_ENVIRONMENT, stop_group
+from gate import DOTNET_ENVIRONMENT, signals_deferred, stop_group
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 IMPLEMENTER_RULES = REPOSITORY_ROOT / ".claude" / "agents" / "implementer.md"
@@ -257,29 +257,33 @@ def _execute(command: list[str], prompt: str, directory: Path, timeout: float) -
         stdin.write(prompt.encode())
         stdin.seek(0)
         problem = None
+        process = None
         try:
-            process = subprocess.Popen(
-                command,
-                cwd=directory,
-                # The .NET values are inherited by every dotnet command the agent runs.
-                env=os.environ | DOTNET_ENVIRONMENT | AGENT_ENVIRONMENT,
-                stdin=stdin,
-                stdout=stdout,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        except OSError as error:
-            return f"Cannot run {command[0]}: {error}", ""
-        try:
-            code = process.wait(timeout)
-            if code != 0:
-                problem = f"The agent process failed with exit code {code}"
-        except subprocess.TimeoutExpired:
-            problem = f"The agent exceeded its timeout of {timeout:g} seconds"
-            stop_group(process)
-        except BaseException:
+            try:
+                # A stop during the start is raised once `process` is set, so that the agent can be ended.
+                with signals_deferred():
+                    process = subprocess.Popen(
+                        command,
+                        cwd=directory,
+                        # The .NET values are inherited by every dotnet command the agent runs.
+                        env=os.environ | DOTNET_ENVIRONMENT | AGENT_ENVIRONMENT,
+                        stdin=stdin,
+                        stdout=stdout,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                code = process.wait(timeout)
+                if code != 0:
+                    problem = f"The agent process failed with exit code {code}"
+            except subprocess.TimeoutExpired:
+                problem = f"The agent exceeded its timeout of {timeout:g} seconds"
+                stop_group(process)
+        except BaseException as error:
             # The agent has its own session, so Ctrl+C does not reach it.
-            stop_group(process)
+            if process is not None:
+                stop_group(process)
+            elif isinstance(error, OSError):
+                return f"Cannot run {command[0]}: {error}", ""
             raise
         stdout.seek(0)
         return problem, stdout.read().decode(errors="replace").strip()

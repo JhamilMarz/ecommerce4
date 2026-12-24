@@ -120,6 +120,9 @@ class EfficiencyTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("missing file metrics.jsonl", errors)
 
+    def test_should_return_empty_summary_without_reading_when_there_are_no_groups(self):
+        self.assertEqual(efficiency.summary(self.directory, set()), "")
+
     def test_should_fail_when_line_is_invalid(self):
         for invalid in ("not json\n", "[]\n", '{"task": "E01-T001"}\n'):
             with self.subTest(invalid):
