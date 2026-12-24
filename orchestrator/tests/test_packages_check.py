@@ -10,6 +10,8 @@ import packages_check
 
 ADVISORY = "https://github.com/advisories/GHSA-test"
 EXPRESSION = '<license type="expression">{}</license>'
+# Captured from the .NET 10 SDK; only the project path was changed.
+REAL_ANSWER = Path(__file__).resolve().parent / "fixtures" / "dotnet_list_vulnerable.json"
 
 
 def scan(packages: str = "topLevelPackages", severity: str | None = None, problems: list | None = None) -> str:
@@ -80,6 +82,18 @@ class PackagesCheckTests(unittest.TestCase):
                         self.check(FakeRunner(scan(packages, severity))),
                     )
 
+    def test_should_name_the_finding_of_a_real_dotnet_answer(self):
+        finding = "Newtonsoft.Json 12.0.1: High vulnerability, https://github.com/advisories/GHSA-5crp-9r3c-p9vr"
+        answer = REAL_ANSWER.read_text(encoding="utf-8")
+        self.assertEqual((False, [finding]), self.check(FakeRunner(answer)))
+
+    def test_should_keep_findings_when_text_surrounds_the_json(self):
+        finding = f"Bad.Package 1.2.3: High vulnerability, {ADVISORY}"
+        for before, after in (("", "\nwarning: {later}"), ("warning: {early}\n", "\nDone.\n")):
+            with self.subTest(before=before, after=after):
+                output = before + scan(severity="High") + after
+                self.assertEqual((False, [finding]), self.check(FakeRunner(output)))
+
     def test_should_scan_only_in_ci_or_when_package_files_changed(self):
         for changed, ci, expected in (("", False, False), ("", True, True), ("?? src/B/B.csproj", False, True)):
             with self.subTest(changed=changed, ci=ci):
@@ -124,16 +138,27 @@ class PackagesCheckTests(unittest.TestCase):
     def test_should_require_allowlist_when_package_has_no_expression(self):
         self.add_package("With.File", '<license type="file">LICENSE</license>')
         self.add_package("With.Url", "<licenseUrl>https://example.test</licenseUrl>")
-        self.write(packages_check.ALLOWLIST, "# comment\nWith.File MIT in its file\n")
+        self.write(packages_check.ALLOWLIST, "# comment\nwith.file 1.0.0 MIT in its file\n")
         passed, lines = self.check(FakeRunner())
         self.assertFalse(passed)
         self.assertEqual([f"With.Url 1.0.0: no license expression and not in {packages_check.ALLOWLIST}"], lines)
 
-    def test_should_fail_when_allowlist_line_has_no_reason(self):
-        self.write(packages_check.ALLOWLIST, "With.File\n")
+    def test_should_fail_when_allowlist_names_another_version(self):
+        self.add_package("With.File", '<license type="file">LICENSE</license>')
+        self.write(packages_check.ALLOWLIST, "With.File 2.0.0 MIT in its file\n")
         self.assertEqual(
-            (False, [f"{packages_check.ALLOWLIST}: With.File has no reason"]), self.check(FakeRunner())
+            (False, [f"With.File 1.0.0: no license expression and not in {packages_check.ALLOWLIST}"]),
+            self.check(FakeRunner()),
         )
+
+    def test_should_fail_when_allowlist_line_has_no_version_or_reason(self):
+        for line in ("With.File", "With.File 1.0.0", "With.File MIT in its file"):
+            with self.subTest(line):
+                self.write(packages_check.ALLOWLIST, line)
+                self.assertEqual(
+                    (False, [f"{packages_check.ALLOWLIST}: With.File needs a version and a reason"]),
+                    self.check(FakeRunner()),
+                )
 
     def test_should_fail_when_packages_cannot_be_read(self):
         self.libraries["Gone/1.0.0"] = {"type": "package", "path": "gone/1.0.0"}

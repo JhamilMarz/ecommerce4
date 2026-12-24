@@ -8,7 +8,7 @@ from pathlib import Path
 
 SOLUTION = "Platform.slnx"
 ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "PostgreSQL"}
-# Packages without a license expression, accepted after reading their license: `package reason`.
+# Packages without a license expression, accepted after reading their license: `package version reason`.
 ALLOWLIST = "orchestrator/license_allowlist.txt"
 # The files that decide which packages are resolved. The git pathspec matches `*.csproj` in every folder.
 PACKAGE_FILES = ["Directory.Packages.props", "*.csproj"]
@@ -35,7 +35,11 @@ def _read_scan(output: str) -> tuple[list[str], str | None]:
     """Return the vulnerable packages and, when the answer is not complete, why."""
     findings: set[str] = set()
     try:
-        document = json.loads(output[output.index("{") :])
+        # dotnet may print text before and after the JSON, which starts a line.
+        start = re.search(r"^\{", output, re.MULTILINE)
+        if start is None:
+            raise ValueError("no JSON")
+        document, _ = json.JSONDecoder().raw_decode(output, start.start())
         projects = document["projects"]
         for project in projects:
             for framework in project.get("frameworks", []):
@@ -97,20 +101,20 @@ def _is_allowed(expression: str) -> bool:
     return bool(names) and all(name.strip() in ALLOWED_LICENSES for name in names)
 
 
-def _read_allowlist(root: Path) -> tuple[set[str], list[str]]:
-    """Return the accepted package names, in lower case, and the lines without a reason."""
+def _read_allowlist(root: Path) -> tuple[set[tuple[str, str]], list[str]]:
+    """Return the accepted (name, version) pairs, in lower case, and the incomplete lines."""
     path = root / ALLOWLIST
-    accepted: set[str] = set()
+    accepted: set[tuple[str, str]] = set()
     findings: list[str] = []
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
-            parts = line.split(maxsplit=1)
+            parts = line.split(maxsplit=2)
             if not parts or parts[0].startswith("#"):
                 continue
-            if len(parts) < 2:
-                findings.append(f"{ALLOWLIST}: {parts[0]} has no reason")
+            if len(parts) < 3 or not parts[1][0].isdigit():
+                findings.append(f"{ALLOWLIST}: {parts[0]} needs a version and a reason")
             else:
-                accepted.add(parts[0].lower())
+                accepted.add((parts[0].lower(), parts[1].lower()))
     return accepted, findings
 
 
@@ -124,7 +128,7 @@ def check_licenses(root: Path) -> list[str]:
                 continue
             expression = _license_expression(folder / f"{name.lower()}.nuspec")
             if expression is None:
-                if name.lower() not in accepted:
+                if (name.lower(), version.lower()) not in accepted:
                     findings.append(f"{name} {version}: no license expression and not in {ALLOWLIST}")
             elif not _is_allowed(expression):
                 findings.append(f"{name} {version}: license {expression} is not allowed")
