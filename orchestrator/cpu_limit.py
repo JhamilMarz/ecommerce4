@@ -7,6 +7,7 @@ import contextlib
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 # Set only for the second start of the process, the one inside the systemd scope.
 MARKER = "ORCHESTRATOR_CPU_SCOPE"
@@ -14,6 +15,8 @@ MARKER = "ORCHESTRATOR_CPU_SCOPE"
 LIMITED = "ORCHESTRATOR_CPU_LIMITED"
 PROBE_SECONDS = 10
 NICENESS = 10
+CGROUP_OF_PROCESS = Path("/proc/self/cgroup")
+CGROUP_ROOT = Path("/sys/fs/cgroup")
 
 
 def apply(requested: int | None) -> None:
@@ -26,10 +29,12 @@ def apply(requested: int | None) -> None:
     total = len(allowed)
     threads = max(1, total // 2) if requested is None else min(requested, total)
     # Removed, so that a run started by a child process limits itself too.
-    if os.environ.pop(MARKER, None):
+    in_scope = os.environ.pop(MARKER, None)
+    if not in_scope:
+        _restart_in_scope(threads)
+    if in_scope and _has_quota(threads):
         method = "systemd scope"
     else:
-        _restart_in_scope(threads)
         try:
             os.sched_setaffinity(0, allowed[:threads])
         except OSError as error:
@@ -46,6 +51,22 @@ def apply(requested: int | None) -> None:
 def is_limited() -> bool:
     """Tell whether a parent process already applied a limit; another scope would replace it instead of adding to it."""
     return LIMITED in os.environ
+
+
+def _has_quota(threads: int) -> bool:
+    """Tell whether the cgroup of this process has the quota.
+
+    `CPUQuota` is ignored without an error when the cpu controller is not delegated to the user manager.
+    """
+    try:
+        lines = CGROUP_OF_PROCESS.read_text().splitlines()
+        # The line of cgroup v2 is "0::/path".
+        group = next(line.removeprefix("0::") for line in lines if line.startswith("0::"))
+        quota, period = (CGROUP_ROOT / group.lstrip("/") / "cpu.max").read_text().split()
+        # "max" means no quota, and is not a number.
+        return int(quota) == threads * int(period)
+    except (OSError, StopIteration, ValueError):
+        return False
 
 
 def _restart_in_scope(threads: int) -> None:

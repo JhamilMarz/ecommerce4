@@ -3,6 +3,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +30,17 @@ class CpuLimitTests(unittest.TestCase):
         self.execvp = self.mock(os, "execvp", side_effect=Restarted)
         self.probe = self.mock(subprocess, "run", return_value=subprocess.CompletedProcess([], 0))
         self.mock(sys, "orig_argv", new=ARGUMENTS)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.cgroup_of_process = root / "self-cgroup"
+        self.cgroup_of_process.write_text("0::/user.slice/run-1.scope\n")
+        scope = root / "user.slice" / "run-1.scope"
+        scope.mkdir(parents=True)
+        self.cpu_max = scope / "cpu.max"
+        self.cpu_max.write_text("600000 100000\n")
+        self.mock(cpu_limit, "CGROUP_OF_PROCESS", new=self.cgroup_of_process)
+        self.mock(cpu_limit, "CGROUP_ROOT", new=root)
 
     def patch(self, target, values, clear):
         patcher = mock.patch.dict(target, values, clear=clear)
@@ -73,6 +85,30 @@ class CpuLimitTests(unittest.TestCase):
         self.set_affinity.assert_not_called()
         # Child processes do not inherit the marker.
         self.assertNotIn(cpu_limit.MARKER, os.environ)
+
+    def test_should_use_affinity_when_scope_does_not_have_the_quota(self):
+        cases = {
+            "no quota": (self.cpu_max, "max 100000\n"),
+            "other quota": (self.cpu_max, "1200000 100000\n"),
+            "controller not delegated": (self.cpu_max, None),
+            "no cgroup v2": (self.cgroup_of_process, "4:cpu:/user.slice\n"),
+        }
+        for name, (file, content) in cases.items():
+            with self.subTest(name):
+                self.restart()
+                self.execvp.reset_mock()
+                self.set_affinity.reset_mock()
+                original = file.read_text()
+                if content is None:
+                    file.unlink()
+                else:
+                    file.write_text(content)
+                output = self.apply()
+                file.write_text(original)
+                self.assertEqual(output, "CPU limit: 6 of 12 threads (CPU affinity and nice)\n")
+                self.set_affinity.assert_called_once_with(0, list(range(6)))
+                self.execvp.assert_not_called()
+                self.assertTrue(cpu_limit.is_limited())
 
     def test_should_tell_child_processes_when_limit_is_applied(self):
         self.restart()
