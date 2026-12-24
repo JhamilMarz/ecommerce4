@@ -752,14 +752,34 @@ class RunTests(RunTestCase):
 
         return act
 
-    def metrics(self, revision=None, gates=False):
-        """Return the metrics lines; those of the gate only with `gates`."""
+    def metrics(self, revision=None, gates=False, commits=False):
+        """Return the metrics lines; those of the gate only with `gates`, of commits only with `commits`."""
         if revision:
             text = self.git("show", f"{revision}:backlog/metrics.jsonl")
         else:
             text = (self.root / "backlog/metrics.jsonl").read_text(encoding="utf-8")
         lines = [json.loads(line) for line in text.splitlines()]
-        return [line for line in lines if gates or line.get("role") != "gate"]
+        hidden = ([] if gates else ["gate"]) + ([] if commits else ["commit"])
+        return [line for line in lines if line.get("role") not in hidden]
+
+    def test_should_commit_size_of_task_without_backlog_logs(self):
+        self.write("src/old.txt", "one\ntwo\nthree\n")
+        self.write("backlog/metrics.jsonl", '{"task": "old"}\n')
+        self.commit()
+
+        def change():
+            self.write("src/new.txt", "a\nb\n")
+            self.write("src/old.txt", "one\n2\nthree\n")
+            return AgentResult(True, '```followups\n[{"type": "defect", "text": "t", "path": ""}]\n```')
+
+        code, _ = self.run_main([change], [GREEN], [APPROVED])
+        self.assertEqual(code, 0)
+        self.assertIn("backlog/inbox.jsonl", self.git("show", "--format=", "--name-only", "HEAD"))
+        # Two new lines, one replaced line and the replaced line of the status in the index.
+        index = self.git("show", "--format=", "--numstat", "HEAD", "--", "backlog/index.json").split()
+        expected = {"task": "X-1", "role": "commit", "files": 3, "changed_lines": 4 + int(index[0]) + int(index[1])}
+        self.assertEqual(self.metrics("HEAD", commits=True)[-1], expected)
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_should_commit_one_metrics_line_per_agent_run(self):
         reviewed = AgentResult(True, APPROVED, {"is_error": False, "num_turns": 2, "total_cost_usd": 0.25})

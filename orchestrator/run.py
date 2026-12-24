@@ -686,14 +686,28 @@ def commit_message(task: Task) -> str:
     return f"{task.commit}: {title} [{task.id}]"
 
 
+def _size_line(task: Task, root: Path) -> dict:
+    """Return the metrics line with the size of the staged task changes."""
+    excluded = (f":(exclude){name}" for name in (METRICS, INBOX))
+    output = _git(root, "diff", "--cached", "--numstat", "--find-renames", "HEAD", "--", ".", *excluded)
+    rows = [row.split("\t", 2) for row in output.split("\n") if row]
+    # A binary file has "-" instead of its numbers.
+    changed = sum(int(count) for added, deleted, _ in rows for count in (added, deleted) if count != "-")
+    return {"task": task.id, "role": efficiency.COMMIT_ROLE, "files": len(rows), "changed_lines": changed}
+
+
 def _commit(task: Task, root: Path) -> Failure | None:
-    """Commit the task changes together with the status `done`; nothing is pushed."""
+    """Commit the task changes together with the status `done` and their size; nothing is pushed."""
     backlog.set_status(task.id, "done", root / "backlog")
+    metrics = _read(root / METRICS)
     try:
         _git(root, "add", "--all")
+        _append(METRICS, [_size_line(task, root)], root)
+        _git(root, "add", "--", METRICS)
         _git(root, "commit", "--quiet", "-m", commit_message(task))
     except OrchestratorError as error:
         _git(root, "reset", "--quiet")
+        _restore(root / METRICS, metrics)
         return Failure("commit", str(error), 1)
     print(f"{task.id}: committed", flush=True)
     return None

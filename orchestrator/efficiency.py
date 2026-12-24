@@ -1,6 +1,6 @@
 """Report the efficiency of the flow per epic, from the metrics of the agent runs. Measures: ADR-0012.
 
-Usage: python3 orchestrator/efficiency.py [--group E04]
+Usage: python3 orchestrator/efficiency.py [--group E04] [--sizes]
 """
 
 import argparse
@@ -19,6 +19,13 @@ NOTE = "USD is the client's estimate at list price, not the plan quota"
 AGENT_ROLES = ("implementer", "reviewer", "security-reviewer")
 GATE_ROLE = "gate"
 TIMED_ROLES = (*AGENT_ROLES, GATE_ROLE)
+COMMIT_ROLE = "commit"  # The size of a task commit; never cost, rework or time.
+# The task size range in changed lines (docs/agent-workflow.md, "Task file"): a done task outside it is listed.
+SIZE_MIN = 100
+SIZE_MAX = 600  # From this size on.
+# Name and lowest size of each bucket, in ascending order.
+SIZE_BUCKETS = (("<100", 0), ("100-299", SIZE_MIN), ("300-599", 300), ("600+", SIZE_MAX))
+SIZE_HEADINGS = ("size", "tasks", "rework", "agent-min/task")
 SUCCESSFUL = ("passed", "approved")
 STOPPED = ("limit", "interrupted")
 HEADINGS = (
@@ -77,6 +84,7 @@ def _is_line(line: object) -> bool:
         and isinstance(line.get("role"), str)
         and isinstance(line.get("outcome", ""), str)
         and isinstance(cost, int | float)
+        and (line["role"] != COMMIT_ROLE or isinstance(line.get("changed_lines"), int))
     )
 
 
@@ -143,9 +151,9 @@ def _time_measures(lines: list[dict], done: set[str]) -> dict[str, float | None]
     }
 
 
-def _row(group: str, lines: list[dict], done: set[str]) -> Row:
+def _costs(lines: list[dict]) -> tuple[float, float]:
+    """Return the cost of the agent runs and the part of it that is rework: the later runs of a role in a task."""
     seen: set[tuple[str, str]] = set()  # Task and role of the runs so far.
-    implementer_runs: dict[str, int] = defaultdict(int)
     cost = rework = 0.0
     for line in lines:
         task, role = line["task"], line["role"]
@@ -156,11 +164,18 @@ def _row(group: str, lines: list[dict], done: set[str]) -> Row:
         if (task, role) in seen:
             rework += run_cost
         seen.add((task, role))
-        if role == "implementer":
-            implementer_runs[task] += 1
-    finished = done & {task for task, _ in seen}
-    # A gate line would count a stop again: the line of its agent has it already.
-    runs = [line for line in lines if line["role"] != GATE_ROLE]
+    return cost, rework
+
+
+def _row(group: str, lines: list[dict], done: set[str]) -> Row:
+    implementer_runs: dict[str, int] = defaultdict(int)
+    for line in lines:
+        if line["role"] == "implementer":
+            implementer_runs[line["task"]] += 1
+    cost, rework = _costs(lines)
+    finished = done & {line["task"] for line in lines if line["role"] in AGENT_ROLES}
+    # A gate line would count a stop again: the line of its agent has it already. A commit line is no run.
+    runs = [line for line in lines if line["role"] not in (GATE_ROLE, COMMIT_ROLE)]
     complete = all("outcome" in line for line in runs)
     return Row(
         group=group,
@@ -187,9 +202,9 @@ def _load_groups(directory: Path) -> tuple[dict[str, list[dict]], set[str]]:
     return groups, done
 
 
-def _table(rows: list[Row]) -> str:
-    cells = [list(HEADINGS), *(row.cells() for row in rows)]
-    widths = [max(len(line[column]) for line in cells) for column in range(len(HEADINGS))]
+def _table(headings: tuple[str, ...], rows: list[list[str]]) -> str:
+    cells = [list(headings), *rows]
+    widths = [max(len(line[column]) for line in cells) for column in range(len(headings))]
     return "\n".join(
         "  ".join([line[0].ljust(widths[0]), *(cell.rjust(width) for cell, width in zip(line[1:], widths[1:]))])
         for line in cells
@@ -226,16 +241,64 @@ def summary(directory: Path, groups: set[str]) -> str:
     if not rows:
         return ""
     skipped = _skipped([line for group in groups & loaded.keys() for line in loaded[group]])
-    return "\n".join(filter(None, [f"Efficiency ({NOTE}):", _table(rows), skipped]))
+    table = _table(HEADINGS, [row.cells() for row in rows])
+    return "\n".join(filter(None, [f"Efficiency ({NOTE}):", table, skipped]))
+
+
+def _require_group(loaded: dict[str, list[dict]], group: str | None) -> None:
+    if group is not None and group not in loaded:
+        raise ReportError(f"unknown group '{group}'; groups with metrics: {', '.join(sorted(loaded)) or '-'}")
+
+
+def _size_cells(name: str, tasks: list[list[dict]]) -> list[str]:
+    """Return the row of a size bucket, from the metrics lines of each of its tasks."""
+    cost, rework = _costs([line for lines in tasks for line in lines])
+    minutes = []
+    for lines in tasks:
+        times = [_times(line) for line in lines if line["role"] in AGENT_ROLES]
+        # A task with an older line would look faster than it was.
+        if times and all(times):
+            minutes.append(sum((end - start).total_seconds() for start, end in times) / 60)
+    return [
+        name,
+        str(len(tasks)),
+        f"{rework / cost:.0%}" if cost else "-",
+        f"{median(minutes):.0f}" if minutes else "-",
+    ]
+
+
+def sizes_report(directory: Path, group: str | None = None) -> str:
+    """Return the measures per size of all committed tasks, and the done tasks of the group out of range."""
+    loaded, done = _load_groups(directory)
+    _require_group(loaded, group)
+    tasks: dict[str, list[dict]] = defaultdict(list)
+    sizes: dict[str, int] = {}
+    for line in (line for lines in loaded.values() for line in lines):
+        tasks[line["task"]].append(line)
+        if line["role"] == COMMIT_ROLE:
+            sizes[line["task"]] = line["changed_lines"]  # The last commit of a task counts.
+    upper = [*(low for _, low in SIZE_BUCKETS[1:]), float("inf")]
+    rows = [
+        _size_cells(name, [tasks[task] for task, size in sizes.items() if low <= size < high])
+        for (name, low), high in zip(SIZE_BUCKETS, upper)
+    ]
+    flagged = [
+        f"  {task}: {size} lines"
+        for task, size in sorted(sizes.items())
+        if task in done and group in (None, group_of(task)) and not SIZE_MIN <= size < SIZE_MAX
+    ]
+    title = "Changed lines of the task commit, all tasks with a commit line:"
+    heading = f"Done tasks below {SIZE_MIN} or from {SIZE_MAX} changed lines ({group or 'all groups'}):"
+    listing = "\n".join([heading, *(flagged or ["  none"])])
+    return f"{title}\n{_table(SIZE_HEADINGS, rows)}\n\n{listing}"
 
 
 def report(directory: Path, group: str | None = None) -> str:
     """Return the full report of every group, or of one."""
     loaded, done = _load_groups(directory)
-    if group is not None and group not in loaded:
-        raise ReportError(f"unknown group '{group}'; groups with metrics: {', '.join(sorted(loaded)) or '-'}")
+    _require_group(loaded, group)
     names = sorted(loaded) if group is None else [group]
-    table = _table([_row(name, loaded[name], done) for name in names])
+    table = _table(HEADINGS, [_row(name, loaded[name], done).cells() for name in names])
     lines = [line for name in names for line in loaded[name]]
     return "\n\n".join(filter(None, [NOTE, table, _skipped(lines), _failed_runs(lines)]))
 
@@ -243,10 +306,12 @@ def report(directory: Path, group: str | None = None) -> str:
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report the efficiency of the flow per epic.")
     parser.add_argument("--group", help="print one group, for example E04 or C")
+    parser.add_argument("--sizes", action="store_true", help="print the measures per task size")
     parser.add_argument("--backlog", type=Path, default=backlog.BACKLOG, help="backlog directory")
     options = parser.parse_args(arguments)
     try:
-        print(report(options.backlog, options.group))
+        make = sizes_report if options.sizes else report
+        print(make(options.backlog, options.group))
     except ReportError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

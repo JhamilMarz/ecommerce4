@@ -149,6 +149,47 @@ class EfficiencyTests(unittest.TestCase):
             ["  gate: tests: 1 runs, 2.00 USD", "  rejected: 1 runs, 1.00 USD", "  limit: 2 runs, 0.50 USD"],
         )
 
+    def commit_line(self, task, changed_lines):
+        return {"task": task, "role": "commit", "files": 1, "changed_lines": changed_lines}
+
+    def test_should_measure_each_size_bucket(self):
+        sizes = {"E01-T001": 99, "E01-T002": 100, "E01-T003": 299, "E01-T004": 300, "E01-T005": 599, "C-001": 600}
+        lines = [timed(task, "implementer", 0, 10) for task in sizes]
+        lines += [timed("E01-T002", "implementer", 10, 40, cost=3.0), timed("E01-T002", "gate", 40, 90, cost=0)]
+        lines += [self.commit_line(task, size) for task, size in sizes.items()]
+        self.write(lines, done=tuple(sizes))
+        code, output, _ = self.run_main("--sizes")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.row(output, "<100"), ["<100", "1", "0%", "10"])
+        # Rework 3 of 5 USD; the median of 40 and 10 agent minutes, without the gate.
+        self.assertEqual(self.row(output, "100-299"), ["100-299", "2", "60%", "25"])
+        self.assertEqual(self.row(output, "300-599"), ["300-599", "2", "0%", "10"])
+        self.assertEqual(self.row(output, "600+"), ["600+", "1", "0%", "10"])
+        self.assertTrue(output.endswith("(all groups):\n  C-001: 600 lines\n  E01-T001: 99 lines\n"))
+
+    def test_should_list_only_done_tasks_of_group_out_of_range(self):
+        tasks = ("E01-T001", "E01-T002", "C-001")
+        lines = [line(task) for task in tasks] + [self.commit_line(task, 5) for task in tasks]
+        self.write(lines, done=("E01-T001", "C-001"), todo=("E01-T002",))
+        _, output, _ = self.run_main("--sizes", "--group", "E01")
+        # The table has all groups.
+        self.assertEqual(self.row(output, "<100"), ["<100", "3", "0%", "-"])
+        self.assertTrue(output.endswith("(E01):\n  E01-T001: 5 lines\n"))
+
+    def test_should_leave_commit_lines_out_of_report(self):
+        lines = [timed("E01-T001", "implementer", 0, 30)]
+        self.write(lines)
+        _, expected, _ = self.run_main()
+        self.write([*lines, self.commit_line("E01-T001", 5)])
+        _, output, _ = self.run_main()
+        self.assertEqual(output, expected)
+
+    def test_should_fail_when_commit_line_has_no_size(self):
+        self.write([{"task": "E01-T001", "role": "commit"}])
+        code, _, errors = self.run_main("--sizes")
+        self.assertEqual(code, 1)
+        self.assertIn("line 1 is not a valid metrics line", errors)
+
     def test_should_print_one_group(self):
         self.write([line("E01-T001"), line("C-001", outcome="limit")])
         code, output, _ = self.run_main("--group", "E01")

@@ -12,7 +12,7 @@ If you are implementing a backlog task, do not use this skill, and report the ne
 2. Choose the id and file:
    - Epic task: next free `E<nn>-T<nnn>`, in `backlog/<id>-<kebab-title>.md`.
    - Change: next free `C-<nnn>`, in `backlog/changes/<id>-<kebab-title>.md`, with `epic: changes`.
-3. Check the size limit in the doc. If the work is larger, split it into vertical slices and repeat these steps for each one.
+3. Estimate the changed lines and aim for 100 to 500. Above 600, split into vertical slices and repeat these steps for each one. Below 100, merge the work into a neighbouring task of the same module, unless it is a blocker fix or a rules task. The range comes from the rework measured on 73 tasks (below 100 lines 7 %, but each task still pays a whole cycle; 100 to 600 lines 5 to 13 %; above 600 lines 60 %); `python3 orchestrator/efficiency.py --sizes` shows the current data.
 4. Write the front matter with every field of the format. `depends_on` is always a list on one line; use `[]` when empty. Use `model: haiku` only when the task already describes the solution and touches few files; never for authentication, permissions, tenant isolation, concurrency, migrations or the orchestrator.
 5. Write all six sections; the validator rejects a missing or empty one.
    - **Goal**: one paragraph, what and why.
