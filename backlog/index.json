@@ -126,7 +126,7 @@
     {"id": "C-063", "file": "changes/C-063-rules-check-removed-tests.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-064", "file": "changes/C-064-cpu-quota-check.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-065", "file": "changes/C-065-packages-check-gaps.md", "status": "done", "depends_on": ["E05-T011"]},
-    {"id": "C-066", "file": "changes/C-066-asvs-check-gaps.md", "status": "todo", "depends_on": ["E05-T011"]},
+    {"id": "C-066", "file": "changes/C-066-asvs-check-gaps.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-067", "file": "changes/C-067-fix-blocker.md", "status": "done", "depends_on": []}
   ]
 }

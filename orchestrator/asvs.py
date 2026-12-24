@@ -1,6 +1,8 @@
 """Check the ASVS requirement table and count its states. Standard library only.
 
-Usage: python3 orchestrator/asvs.py
+Usage: python3 orchestrator/asvs.py [BASE]
+
+BASE is the commit before a push, or the base of a pull request: then every commit since BASE is checked too.
 """
 
 import json
@@ -62,16 +64,78 @@ def _git(root: Path, *arguments: str, check: bool = True) -> subprocess.Complete
     )
 
 
-def read_head_table(root: Path) -> list[Row]:
-    """The table of the last commit; empty outside a git repository or before the first commit."""
-    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD", check=False).returncode != 0:
-        return []
-    names = _git(root, "ls-tree", "--name-only", "-z", "HEAD", "--", f"{TABLE}/").stdout.split("\0")
+def _table_at(root: Path, commit: str) -> list[Row]:
+    names = _git(root, "ls-tree", "--name-only", "-z", commit, "--", f"{TABLE}/").stdout.split("\0")
     rows = []
     for name in names:
         if Path(name).match(CHAPTERS):
-            rows.extend(_rows(name, _git(root, "show", f"HEAD:./{name}").stdout))
+            rows.extend(_rows(name, _git(root, "show", f"{commit}:./{name}").stdout))
     return rows
+
+
+def _is_commit(root: Path, name: str) -> bool:
+    arguments = ("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
+    return _git(root, *arguments, check=False).returncode == 0
+
+
+def read_head_table(root: Path) -> list[Row]:
+    """The table of the last commit; empty outside a git repository or before the first commit."""
+    return _table_at(root, "HEAD") if _is_commit(root, "HEAD") else []
+
+
+def _by_id(rows: list[Row]) -> dict[str, Row]:
+    """The rows that are protected from then on: a malformed line is not one."""
+    return {row.id: row for row in rows if len(row.cells) == COLUMNS}
+
+
+def _edits(row: Row, before: Row) -> list[str]:
+    edits = []
+    if row.cells[1] != before.cells[1]:
+        edits.append("level changed")
+    if row.cells[2] != before.cells[2]:
+        edits.append("requirement text changed")
+    return edits
+
+
+def _commit_findings(root: Path, commit: str, parents: list[str]) -> list[str]:
+    """Rows that one commit removes or edits. A merge may keep the version of any of its parents."""
+    if parents and all(
+        _git(root, "diff", "--quiet", parent, commit, "--", TABLE, check=False).returncode == 0 for parent in parents
+    ):
+        return []
+    after = {row.id: row for row in _table_at(root, commit)}
+    versions: dict[str, list[Row]] = {}
+    for parent in parents:
+        for id_, row in _by_id(_table_at(root, parent)).items():
+            versions.setdefault(id_, []).append(row)
+    findings = []
+    for id_, before in versions.items():
+        row = after.get(id_)
+        if row is None:
+            findings.append(f"{commit[:12]}: {before[0].file}: {id_}: id removed")
+            continue
+        if len(row.cells) != COLUMNS:
+            edits = [f"{len(row.cells)} columns, expected {COLUMNS}"]
+        else:
+            differences = [_edits(row, version) for version in before]
+            edits = differences[0] if all(differences) else []
+        findings.extend(f"{commit[:12]}: {row.file}: {id_}: {edit}" for edit in edits)
+    return findings
+
+
+def _history_findings(root: Path, base: str) -> tuple[dict[str, Row], list[str]]:
+    """The protected rows of `base`, and what each commit after it removes or edits."""
+    # A push that creates the branch has only zeros as the commit before it: check the whole history.
+    created = base != "" and set(base) == {"0"}
+    # Fail closed: a shallow clone or a forced push can leave the base out.
+    if not created and not _is_commit(root, base):
+        return {}, [f"base commit '{base}' is not in the repository, so its commits cannot be checked"]
+    commits = _git(root, "rev-list", "--reverse", "--parents", "HEAD" if created else f"{base}..HEAD").stdout
+    findings = []
+    for line in commits.splitlines():
+        commit, *parents = line.split()
+        findings.extend(_commit_findings(root, commit, parents))
+    return {} if created else _by_id(_table_at(root, base)), findings
 
 
 def _plan_ids(root: Path) -> set[str]:
@@ -85,18 +149,29 @@ def _plan_ids(root: Path) -> set[str]:
     return ids
 
 
-def _is_repository_file(root: Path, name: str) -> bool:
+def _committable_files(root: Path) -> set[str] | None:
+    """Tracked files and new files that are not ignored; None outside a git repository."""
+    listing = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", check=False)
+    return set(listing.stdout.split("\0")) if listing.returncode == 0 else None
+
+
+def _proof_problem(root: Path, name: str, files: set[str] | None) -> str | None:
     path = Path(name)
-    return not path.is_absolute() and ".." not in path.parts and (root / path).is_file()
+    if path.is_absolute() or ".." in path.parts or not (root / path).is_file():
+        return f"proof path does not exist: {name}"
+    # A clean checkout does not have an ignored file.
+    if files is not None and path.as_posix() not in files:
+        return f"proof path is ignored by git: {name}"
+    return None
 
 
-def _proof_problems(root: Path, state: str, proof: str, plan_ids: set[str]) -> list[str]:
+def _proof_problems(root: Path, state: str, proof: str, plan_ids: set[str], files: set[str] | None) -> list[str]:
     entries = [entry for entry in (part.strip().strip("`") for part in proof.split(";")) if entry]
     if state in ("proven", "decision"):
         if not entries:
             return [f"state {state} needs the path of its proof"]
         # Every path, not only one: a proof that names a deleted test is worse than none.
-        return [f"proof path does not exist: {entry}" for entry in entries if not _is_repository_file(root, entry)]
+        return [problem for entry in entries if (problem := _proof_problem(root, entry, files))]
     if state == "planned":
         if not entries:
             return ["state planned needs an epic or task id"]
@@ -106,11 +181,16 @@ def _proof_problems(root: Path, state: str, proof: str, plan_ids: set[str]) -> l
     return []
 
 
-def check(root: Path) -> tuple[bool, list[str]]:
-    """Fail when a row of `HEAD` is gone or edited, or a row has a state its proof does not support."""
+def check(root: Path, base: str | None = None) -> tuple[bool, list[str]]:
+    """Fail when a row of `HEAD` is gone or edited, or a row has a state its proof does not support.
+
+    With `base`, also fail when a row of `base` or of any commit after it is gone or edited.
+    """
     rows = read_table(root)
-    head = {row.id: row for row in read_head_table(root) if len(row.cells) == COLUMNS}
+    head = _by_id(read_head_table(root))
+    old, history = ({}, []) if base is None else _history_findings(root, base)
     plan_ids = _plan_ids(root)
+    files = _committable_files(root)
     findings = []
     seen: set[str] = set()
     for row in rows:
@@ -121,17 +201,15 @@ def check(root: Path) -> tuple[bool, list[str]]:
         if len(row.cells) != COLUMNS:
             findings.append(f"{name}: {len(row.cells)} columns, expected {COLUMNS}")
             continue
-        _, level, requirement, state, proof = row.cells
-        if before := head.get(row.id):
-            if level != before.cells[1]:
-                findings.append(f"{name}: level changed")
-            if requirement != before.cells[2]:
-                findings.append(f"{name}: requirement text changed")
+        state, proof = row.cells[3:]
+        edits = [edit for table in (head, old) if (before := table.get(row.id)) for edit in _edits(row, before)]
+        findings.extend(f"{name}: {edit}" for edit in dict.fromkeys(edits))
         if state not in STATES:
             findings.append(f"{name}: unknown state '{state}'")
             continue
-        findings.extend(f"{name}: {problem}" for problem in _proof_problems(root, state, proof, plan_ids))
-    findings.extend(f"{row.file}: {id_}: id removed" for id_, row in head.items() if id_ not in seen)
+        findings.extend(f"{name}: {problem}" for problem in _proof_problems(root, state, proof, plan_ids, files))
+    findings.extend(f"{row.file}: {id_}: id removed" for id_, row in (old | head).items() if id_ not in seen)
+    findings.extend(history)
     return not findings, findings
 
 
@@ -145,14 +223,14 @@ def count_states(root: Path) -> dict[str, dict[str, int]]:
     return counts
 
 
-def main(root: Path = REPOSITORY_ROOT) -> int:
+def main(root: Path = REPOSITORY_ROOT, base: str | None = None) -> int:
     for chapter, states in count_states(root).items():
         print(f"{chapter}: " + ", ".join(f"{state} {count}" for state, count in states.items()))
-    passed, findings = check(root)
+    passed, findings = check(root, base)
     for finding in findings:
         print(finding)
     return 0 if passed else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(base=sys.argv[1] if len(sys.argv) > 1 else None))

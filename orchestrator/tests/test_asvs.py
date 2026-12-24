@@ -34,13 +34,21 @@ class AsvsTestCase(unittest.TestCase):
         header = "# V1\n\n| Id | Level | Requirement | State | Proof |\n|---|---|---|---|---|\n"
         self.write(name, header + "".join(f"{line}\n" for line in rows))
 
-    def commit(self) -> None:
+    def git(self, *arguments: str) -> str:
         identity = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
-        for arguments in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-q", "-m", "x"]):
-            subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        command = ["git", *identity, *arguments]
+        result = subprocess.run(
+            command, cwd=self.root, check=True, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8"
+        )
+        return result.stdout.strip()
 
-    def findings(self) -> list[str]:
-        passed, findings = asvs.check(self.root)
+    def commit(self) -> str:
+        for arguments in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            self.git(*arguments)
+        return self.git("rev-parse", "HEAD")
+
+    def findings(self, base: str | None = None) -> list[str]:
+        passed, findings = asvs.check(self.root, base)
         self.assertEqual(not findings, passed)
         return findings
 
@@ -67,6 +75,80 @@ class HeadTests(AsvsTestCase):
         self.assertEqual(
             [f"{CHAPTER}: V1.1.1: requirement text changed", f"{CHAPTER}: V1.1.2: level changed"], self.findings()
         )
+
+
+class BaseTests(AsvsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.table(row(), row("V1.1.2"))
+        self.base = self.commit()
+
+    def change(self, *rows: str) -> str:
+        self.table(*rows)
+        return self.commit()[:12]
+
+    def test_should_fail_when_a_committed_change_removes_or_edits_a_row(self):
+        commit = self.change(row(text="Verify less."))
+        self.assertEqual([], self.findings())
+        self.assertEqual(
+            [
+                f"{CHAPTER}: V1.1.1: requirement text changed",
+                f"{CHAPTER}: V1.1.2: id removed",
+                f"{commit}: {CHAPTER}: V1.1.1: requirement text changed",
+                f"{commit}: {CHAPTER}: V1.1.2: id removed",
+            ],
+            self.findings(self.base),
+        )
+
+    def test_should_fail_when_a_later_commit_restores_the_row(self):
+        removal = self.change(row())
+        self.change(row(), row("V1.1.2"))
+        self.assertEqual([f"{removal}: {CHAPTER}: V1.1.2: id removed"], self.findings(self.base))
+
+    def test_should_fail_when_a_row_added_after_the_base_is_removed(self):
+        self.change(row(), row("V1.1.2"), row("V1.1.3"))
+        removal = self.change(row(), row("V1.1.2"))
+        self.assertEqual([f"{removal}: {CHAPTER}: V1.1.3: id removed"], self.findings(self.base))
+
+    def test_should_pass_when_merged_commits_only_add_rows_or_change_states(self):
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "feature")
+        self.change(row(state="not-applicable", proof="reason"), row("V1.1.2"))
+        self.git("checkout", "-q", main)
+        self.change(row(), row("V1.1.2"), row("V1.1.3"))
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
+        self.assertEqual([], self.findings(self.base))
+
+    def test_should_fail_when_the_base_is_not_in_the_repository(self):
+        for base in ("", "1" * 40):
+            with self.subTest(base):
+                self.assertEqual(
+                    [f"base commit '{base}' is not in the repository, so its commits cannot be checked"],
+                    self.findings(base),
+                )
+
+    def test_should_check_the_whole_history_when_the_base_is_zeros(self):
+        removal = self.change(row())
+        self.assertEqual([f"{removal}: {CHAPTER}: V1.1.2: id removed"], self.findings("0" * 40))
+
+
+class ProofFileTests(AsvsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.write(".gitignore", "*.log\n")
+        self.write("tests/tracked.log", "")
+        self.commit()
+        self.git("add", "-f", "tests/tracked.log")
+
+    def test_should_pass_when_proof_is_tracked_or_new(self):
+        self.write("tests/new.cs", "")
+        self.table(row(state="proven", proof="tests/tracked.log; tests/new.cs; ./tests/new.cs"))
+        self.assertEqual([], self.findings())
+
+    def test_should_fail_when_proof_is_ignored(self):
+        self.write("tests/local.log", "")
+        self.table(row(state="proven", proof="tests/local.log"))
+        self.assertEqual([f"{CHAPTER}: V1.1.1: proof path is ignored by git: tests/local.log"], self.findings())
 
 
 class RowTests(AsvsTestCase):
