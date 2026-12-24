@@ -121,7 +121,7 @@
     {"id": "C-058", "file": "changes/C-058-adr-workflow-drift.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-059", "file": "changes/C-059-resume-gaps.md", "status": "done", "depends_on": ["E05-T011"]},
     {"id": "C-060", "file": "changes/C-060-stop-and-outcome-gaps.md", "status": "done", "depends_on": ["C-059"]},
-    {"id": "C-061", "file": "changes/C-061-parsing-and-security-paths.md", "status": "todo", "depends_on": ["C-060"]},
+    {"id": "C-061", "file": "changes/C-061-parsing-and-security-paths.md", "status": "done", "depends_on": ["C-060"]},
     {"id": "C-062", "file": "changes/C-062-project-file-checks.md", "status": "todo", "depends_on": ["C-061"]},
     {"id": "C-063", "file": "changes/C-063-rules-check-removed-tests.md", "status": "todo", "depends_on": ["E05-T011"]},
     {"id": "C-064", "file": "changes/C-064-cpu-quota-check.md", "status": "todo", "depends_on": ["E05-T011"]},

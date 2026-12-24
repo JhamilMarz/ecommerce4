@@ -135,7 +135,7 @@ The owner only intervenes on `blocked` and `approval`, and can stop a run at any
 
 ### Security review
 A second agent (role `security-reviewer`, rules in `.claude/agents/security-reviewer.md`) reviews what touches authentication, permissions, tenants or personal data ([ADR-0014](adr/0014-verifiable-security.md)).
-- The changed files decide, not the task: any new, changed or deleted file under a prefix of `SECURITY_PATHS` (`orchestrator/run.py`): the building blocks `Platform.Auth`, `Platform.Keycloak` and `Platform.MultiTenancy`, `src/Modules/`, `src/Host/` and `deploy/`. Every other task has one review.
+- The changed files decide, not the task: any new, changed or deleted file under a prefix of `SECURITY_PATHS` (`orchestrator/run.py`): the building blocks `Platform.Auth`, `Platform.Keycloak`, `Platform.MultiTenancy`, `Platform.Persistence` (tenant data access) and `Platform.Web` (errors, logs), `src/Modules/`, `src/Host/` and `deploy/`. Every other task has one review.
 - It looks for missing or wrong access checks, access to data of another tenant, personal data or credentials in logs and errors, injection, unsafe defaults, and tests that do not prove the denial. It names the ASVS id when one applies.
 - It has the model, effort, tools and caps of the reviewer. A rejection is a failure at `security review`; the next attempt runs the implementer, the gate and both reviews again. After an unreadable answer only the review that gave it is repeated, because the changes are the same.
 - `run.py` and `--resume` start no agent when a rules file of an agent is missing or cannot be used.

@@ -309,6 +309,8 @@ class RunTests(RunTestCase):
             "src/BuildingBlocks/Platform.Auth/a.cs",
             "src/BuildingBlocks/Platform.Keycloak/a.cs",
             "src/BuildingBlocks/Platform.MultiTenancy/a.cs",
+            "src/BuildingBlocks/Platform.Persistence/a.cs",
+            "src/BuildingBlocks/Platform.Web/a.cs",
             "src/Modules/New/a.cs",
             "src/Host/Platform.Host/a.cs",
             "deploy/a.yml",
@@ -336,7 +338,7 @@ class RunTests(RunTestCase):
         self.assertEqual(self.security_reviews(), [False, True])
 
     def test_should_review_once_when_no_listed_path_changes(self):
-        code, _ = self.run_main([self.edit("src/BuildingBlocks/Platform.Web/deploy/a.cs")], [GREEN], [APPROVED])
+        code, _ = self.run_main([self.edit("src/BuildingBlocks/Platform.Money/deploy/a.cs")], [GREEN], [APPROVED])
         self.assertEqual(code, 0)
         self.assertEqual(self.security_reviews(), [False])
 
@@ -712,6 +714,13 @@ class RunTests(RunTestCase):
         self.assertIn("Step: inbox", self.prompts[1])
         self.assertIn('{"task": "old"}', self.prompts[1])
         self.assertEqual(self.inbox("HEAD"), [])
+
+    def test_should_count_one_inbox_entry_when_its_text_has_a_line_separator(self):
+        self.add_triage_task()
+        self.write("backlog/inbox.jsonl", '{"task": "old\u2028entry"}\n')
+        self.commit()
+        _, output = self.run_main([self.edit()] * 2)
+        self.assertIn("backlog/inbox.jsonl still has 1 entries", output)
 
     def test_should_block_triage_when_inbox_is_not_emptied(self):
         self.add_triage_task()
@@ -1166,6 +1175,20 @@ class RunTests(RunTestCase):
 
     def test_should_retry_when_blocker_inside_allowed_paths_is_absolute_with_line(self):
         self.assert_retried(f"{self.root}/src/cause.py:12")
+
+    def test_should_retry_when_blocker_inside_allowed_paths_has_line_range_or_column(self):
+        # Exact paths: `src/**` would also match the path with its suffix.
+        allowed = "- src/cause.py\n- src/0.txt\n- src/1.txt\n- src/2.txt"
+        task = TASK.format(id="X-1").replace("- src/**", allowed)
+        self.write("backlog/X-1.md", task)
+        self.commit()
+        start = self.git("rev-parse", "HEAD").strip()
+        for suffix in (":10-20", ":10:5", ":10:5-12:3"):
+            with self.subTest(suffix):
+                self.git("reset", "-q", "--hard", start)
+                self.git("clean", "-q", "-d", "--force")
+                self.prompts.clear()
+                self.assert_retried(f"src/cause.py{suffix}")
 
     def test_should_retry_when_failure_with_blocker_is_at_allowed_paths(self):
         self.run_main([self.blocking(name="other.txt")] * 2)

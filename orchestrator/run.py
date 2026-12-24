@@ -62,6 +62,8 @@ SECURITY_PATHS = (
     "src/BuildingBlocks/Platform.Auth",
     "src/BuildingBlocks/Platform.Keycloak",
     "src/BuildingBlocks/Platform.MultiTenancy",
+    "src/BuildingBlocks/Platform.Persistence",
+    "src/BuildingBlocks/Platform.Web",
     "src/Modules/",
     "src/Host/",
     "deploy/",
@@ -345,7 +347,8 @@ def _failure_name(task_id: str) -> str:
 
 def _inbox_entries(root: Path) -> list[str]:
     content = _read(root / INBOX) or b""
-    return [line for line in content.decode(errors="replace").splitlines() if line.strip()]
+    # Not `splitlines`: a JSON string can hold a line separator that it would split at.
+    return [line for line in content.decode(errors="replace").split("\n") if line.strip()]
 
 
 def _json_lines(rows: list[dict]) -> bytes:
@@ -514,8 +517,9 @@ def _blockers(task: Task, answer: str, root: Path) -> tuple[Cause, ...]:
     """
     causes = []
     for finding in agents.parse_followups(answer):
-        # Agents also write absolute paths and line numbers, which must not put an allowed file outside.
-        path = re.sub(r":\d+$", "", finding["path"].strip()).removeprefix(f"{root}/").removeprefix("./")
+        # Agents also write absolute paths, line ranges and columns, which must not put an allowed file outside.
+        path = re.sub(r"(?::\d+(?:-\d+)?)+$", "", finding["path"].strip())
+        path = path.removeprefix(f"{root}/").removeprefix("./")
         if finding["type"] == "blocker" and path and not backlog.is_allowed(path, task.allowed_paths, task.rules):
             causes.append(Cause(path, f"{finding['path']}: {finding['text']}"))
     return tuple(causes)
@@ -870,7 +874,7 @@ def _start(task: Task, workers: Workers, root: Path, totals: Totals, fixed: set[
 def _continue(task: Task, workers: Workers, root: Path, totals: Totals, fixed: set[str]) -> Outcome:
     """Run a blocked task on its changes in the working tree; they are kept when the usage limit or the owner stops it.
 
-    The implementer runs only when the gate or the reviewer still finds a problem.
+    The implementer runs only when the gate, the reviewer or the security reviewer still finds a problem.
     """
     # Checked here, because the implementer must not undo changes of the owner.
     index = (root / INDEX).read_bytes()

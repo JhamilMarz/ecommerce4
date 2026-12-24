@@ -364,6 +364,7 @@ class ContextSizeTests(BacklogTests):
         self.write("src/M/a.cs", self.LIMIT + 1)
         for context, pattern in (
             ("- `src/M/**`", "src/M/**"),
+            ("- the slice in `src/M/**`.", "src/M/**"),
             ("- the slice in src/M/**.", "src/M/**"),
             ("- src/**/*.cs", "src/**/*.cs"),
         ):

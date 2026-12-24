@@ -183,7 +183,8 @@ def _matched_size(root: Path, pattern: str) -> int:
 def _context_problems(sections: dict[str, str], root: Path) -> list[str]:
     """Report each `**` pattern of `Context` whose files are too large to read."""
     words = [word for item in _allowed_patterns(sections.get("Context", "")) for word in item.split()]
-    patterns = [word.strip("`").rstrip(".,;:") for word in words]
+    # A leading dot is part of the path; the closing backtick may come before or after the punctuation.
+    patterns = [word.lstrip("`").rstrip("`.,;:") for word in words]
     return [
         f"'Context' pattern '{pattern}' matches {size:,} characters, more than {MAX_CONTEXT_PATTERN:,}: "
         "list exact files"
